@@ -1,3 +1,7 @@
-# Plan treningowy
+# Trening — plan 8 tygodni
 
-Aplikacja na telefon: plan 8 tygodni z animacjami ćwiczeń, zamiennikami, dziennikiem serii i postępami. Działa offline po dodaniu do ekranu początkowego.
+Aplikacja (PWA) z planem treningowym: animacje ćwiczeń z mapą mięśni, rozgrzewka i rozciąganie, tryb treningu ze stoperem, zapis postępów (w pamięci telefonu, offline).
+
+Otwórz w Safari na iPhonie: https://kamil213752.github.io/trening/ → Udostępnij → Do ekranu początkowego.
+
+Mapa mięśni na podstawie react-body-highlighter (MIT, © 2020 GV79).
