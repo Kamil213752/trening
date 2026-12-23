@@ -1,0 +1,2359 @@
+// ---- m.js ----
+// E3 — silnik animacji 3D ćwiczeń. Matematyka: wektory, kwaterniony, macierze 4x4 (kolumnowe).
+var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globalThis.E3 = globalThis.E3 || {}));
+(function () {
+  'use strict';
+  const D2R = Math.PI / 180;
+  const V = {
+    add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
+    sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+    mul: (a, s) => [a[0] * s, a[1] * s, a[2] * s],
+    madd: (a, b, s) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s],
+    dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+    cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+    len: (a) => Math.hypot(a[0], a[1], a[2]),
+    dist: (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]),
+    norm: (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; },
+    lerp: (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t],
+    // składowa a prostopadła do (jednostkowego) n
+    perp: (a, n) => { const d = a[0] * n[0] + a[1] * n[1] + a[2] * n[2]; return [a[0] - n[0] * d, a[1] - n[1] * d, a[2] - n[2] * d]; },
+    mx: (a) => [-a[0], a[1], a[2]]
+  };
+  // kwaternion [x,y,z,w]
+  const Q = {
+    id: () => [0, 0, 0, 1],
+    axis(ax, deg) { const n = V.norm(ax), r = deg * D2R / 2, s = Math.sin(r); return [n[0] * s, n[1] * s, n[2] * s, Math.cos(r)]; },
+    mul(a, b) {
+      return [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+        a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+    },
+    conj: (q) => [-q[0], -q[1], -q[2], q[3]],
+    rot(q, v) {
+      const x = q[0], y = q[1], z = q[2], w = q[3];
+      const ux = y * v[2] - z * v[1], uy = z * v[0] - x * v[2], uz = x * v[1] - y * v[0];
+      const vx = y * uz - z * uy, vy = z * ux - x * uz, vz = x * uy - y * ux;
+      return [v[0] + 2 * (w * ux + vx), v[1] + 2 * (w * uy + vy), v[2] + 2 * (w * uz + vz)];
+    },
+    // kolejność: odchylenie (Y) * pochylenie (X) * przechylenie (Z)
+    euler(px, yy, rz) { return Q.mul(Q.mul(Q.axis([0, 1, 0], yy || 0), Q.axis([1, 0, 0], px || 0)), Q.axis([0, 0, 1], rz || 0)); },
+    // z kolumn macierzy obrotu (obrazy osi X, Y, Z)
+    fromCols(c0, c1, c2) {
+      const m00 = c0[0], m10 = c0[1], m20 = c0[2], m01 = c1[0], m11 = c1[1], m21 = c1[2], m02 = c2[0], m12 = c2[1], m22 = c2[2];
+      const tr = m00 + m11 + m22; let x, y, z, w, s;
+      if (tr > 0) { s = 0.5 / Math.sqrt(tr + 1); w = 0.25 / s; x = (m21 - m12) * s; y = (m02 - m20) * s; z = (m10 - m01) * s; }
+      else if (m00 > m11 && m00 > m22) { s = 2 * Math.sqrt(1 + m00 - m11 - m22); w = (m21 - m12) / s; x = 0.25 * s; y = (m01 + m10) / s; z = (m02 + m20) / s; }
+      else if (m11 > m22) { s = 2 * Math.sqrt(1 + m11 - m00 - m22); w = (m02 - m20) / s; x = (m01 + m10) / s; y = 0.25 * s; z = (m12 + m21) / s; }
+      else { s = 2 * Math.sqrt(1 + m22 - m00 - m11); w = (m10 - m01) / s; x = (m02 + m20) / s; y = (m12 + m21) / s; z = 0.25 * s; }
+      const l = Math.hypot(x, y, z, w) || 1; return [x / l, y / l, z / l, w / l];
+    },
+    // baza z dwóch wektorów: a -> oś A, b (ortogonalizowany) -> oś B; zwraca obrót mapujący bazę spoczynkową na bieżącą
+    basis(a, b) { const A = V.norm(a), B = V.norm(V.perp(b, A)), C = V.cross(A, B); return [A, B, C]; },
+    map(a0, b0, a1, b1) {
+      const r = Q.basis(a0, b0), c = Q.basis(a1, b1);
+      const q0 = Q.fromCols(r[0], r[1], r[2]), q1 = Q.fromCols(c[0], c[1], c[2]);
+      return Q.mul(q1, Q.conj(q0));
+    },
+    slerp(a, b, t) {
+      let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]; let bb = b;
+      if (d < 0) { d = -d; bb = [-b[0], -b[1], -b[2], -b[3]]; }
+      if (d > 0.9995) { const r = [a[0] + (bb[0] - a[0]) * t, a[1] + (bb[1] - a[1]) * t, a[2] + (bb[2] - a[2]) * t, a[3] + (bb[3] - a[3]) * t]; const l = Math.hypot(...r); return r.map((x) => x / l); }
+      const th = Math.acos(d), s = Math.sin(th), wa = Math.sin((1 - t) * th) / s, wb = Math.sin(t * th) / s;
+      return [a[0] * wa + bb[0] * wb, a[1] * wa + bb[1] * wb, a[2] * wa + bb[2] * wb, a[3] * wa + bb[3] * wb];
+    },
+    // obrót najkrótszą drogą z wektora a do b
+    between(a, b) {
+      const A = V.norm(a), B = V.norm(b), d = V.dot(A, B);
+      if (d > 0.99999) return [0, 0, 0, 1];
+      if (d < -0.99999) { let ax = V.cross([1, 0, 0], A); if (V.len(ax) < 1e-4) ax = V.cross([0, 1, 0], A); return Q.axis(ax, 180); }
+      const c = V.cross(A, B); const q = [c[0], c[1], c[2], 1 + d]; const l = Math.hypot(...q); return q.map((x) => x / l);
+    }
+  };
+  // macierze 4x4 kolumnowe (Float32Array)
+  const M = {
+    id() { const m = new Float32Array(16); m[0] = m[5] = m[10] = m[15] = 1; return m; },
+    mul(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+        o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+      }
+      return o;
+    },
+    persp(fovy, asp, n, f) {
+      const t = 1 / Math.tan(fovy * D2R / 2), m = new Float32Array(16);
+      m[0] = t / asp; m[5] = t; m[10] = (f + n) / (n - f); m[11] = -1; m[14] = 2 * f * n / (n - f); return m;
+    },
+    ortho(l, r, b, t, n, f) {
+      const m = M.id(); m[0] = 2 / (r - l); m[5] = 2 / (t - b); m[10] = -2 / (f - n);
+      m[12] = -(r + l) / (r - l); m[13] = -(t + b) / (t - b); m[14] = -(f + n) / (f - n); return m;
+    },
+    look(eye, at, up) {
+      const z = V.norm(V.sub(eye, at)), x = V.norm(V.cross(up, z)), y = V.cross(z, x), m = M.id();
+      m[0] = x[0]; m[4] = x[1]; m[8] = x[2]; m[1] = y[0]; m[5] = y[1]; m[9] = y[2]; m[2] = z[0]; m[6] = z[1]; m[10] = z[2];
+      m[12] = -V.dot(x, eye); m[13] = -V.dot(y, eye); m[14] = -V.dot(z, eye); return m;
+    },
+    // obrót q, przesunięcie t, skala s (liczba lub [sx,sy,sz])
+    qts(q, t, s) {
+      const x = q[0], y = q[1], z = q[2], w = q[3]; const sx = s == null ? 1 : (s.length ? s[0] : s), sy = s == null ? 1 : (s.length ? s[1] : s), sz = s == null ? 1 : (s.length ? s[2] : s);
+      const m = new Float32Array(16);
+      m[0] = (1 - 2 * (y * y + z * z)) * sx; m[1] = 2 * (x * y + z * w) * sx; m[2] = 2 * (x * z - y * w) * sx;
+      m[4] = 2 * (x * y - z * w) * sy; m[5] = (1 - 2 * (x * x + z * z)) * sy; m[6] = 2 * (y * z + x * w) * sy;
+      m[8] = 2 * (x * z + y * w) * sz; m[9] = 2 * (y * z - x * w) * sz; m[10] = (1 - 2 * (x * x + y * y)) * sz;
+      m[12] = t[0]; m[13] = t[1]; m[14] = t[2]; m[15] = 1; return m;
+    },
+    xf(m, p) { return [m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13], m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]]; }
+  };
+  const ease = {
+    io: (t) => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2,
+    s: (t) => t * t * (3 - 2 * t),
+    sine: (t) => 0.5 - 0.5 * Math.cos(Math.PI * t),
+    lin: (t) => t
+  };
+  const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  E3.V = V; E3.Q = Q; E3.M = M; E3.ease = ease; E3.sstep = sstep; E3.clamp = clamp; E3.D2R = D2R;
+})();
+
+;
+// ---- skel.js ----
+// E3 — szkielet, kinematyka (FK + IK dwuczłonowe) i rozwiązywanie póz.
+// Jednostki: cm i stopnie. Oś Y w górę, Z do przodu (tam patrzy postać), X w lewo postaci.
+(function () {
+  'use strict';
+  const { V, Q } = E3;
+  // [nazwa, rodzic, pozycja spoczynkowa]
+  const J = [
+    ['pelvis', -1, [0, 94.07, 1.07]],
+    ['spine', 0, [0, 102.59, -2.13]],
+    ['chest', 1, [0, 114.76, -2.09]],
+    ['neck', 2, [0, 149.43, 1.88]],
+    ['head', 3, [0, 159.1, 5.32]],
+    ['clavL', 2, [2.29, 141.95, 2.99]],
+    ['shL', 5, [20.17, 139.04, 2.52]],
+    ['elL', 6, [37.02, 120.01, 2.29]],
+    ['wrL', 7, [50.44, 107.21, 21.34]],
+    ['clavR', 2, [-2.29, 141.95, 2.99]],
+    ['shR', 9, [-20.17, 139.04, 2.52]],
+    ['elR', 10, [-37.02, 120.01, 2.29]],
+    ['wrR', 11, [-50.44, 107.21, 21.34]],
+    ['hipL', 0, [10.89, 93.44, 0]],
+    ['knL', 13, [14.76, 51.2, 3.43]],
+    ['anL', 14, [19.75, 7.18, 2.25]],
+    ['hipR', 0, [-10.89, 93.44, 0]],
+    ['knR', 16, [-14.76, 51.2, 3.43]],
+    ['anR', 17, [-19.75, 7.18, 2.25]],
+    ['toeL', 15, [20.57, 1.5, 15.79]],
+    ['toeR', 18, [-20.57, 1.5, 15.79]]
+  ];
+  const NJ = J.length, IX = {}; J.forEach((j, i) => { IX[j[0]] = i; });
+  const REST = J.map((j) => j[2]);
+  const GRIP_F = 10.81, GRIP_N = 1.78, PALM_F = 7.0, PALM_N = 6.2; // PALM: punkt styku dłoni z podłożem (skóra wnętrza dłoni u nasady palców) // chwyt pięści i środek dłoni względem nadgarstka (z siatki)
+  const HAND0 = {"L": {"F": [0.4307, -0.472, 0.7692], "N": [-0.7478, -0.6638, 0.0113]}, "R": {"F": [-0.4307, -0.472, 0.7692], "N": [0.7478, -0.6638, 0.0113]}};
+  const BALL = { L: [20.57, 1, 15.79], R: [-20.57, 1, 15.79] };
+  const LIMB = {};
+  function limb(side, r, m, e, v0) {
+    const a = V.dist(REST[r], REST[m]), b = V.dist(REST[m], REST[e]);
+    const u0 = V.norm(V.sub(REST[e], REST[r]));
+    const vp = V.perp(V.sub(REST[m], REST[r]), u0);
+    const h0 = V.len(vp) > 0.5 ? V.norm(V.cross(u0, V.norm(vp))) : V.norm(V.cross(u0, v0));
+    const bv0 = V.len(vp) > 0.5 ? V.norm(vp) : V.norm(V.cross(h0, u0));
+    return { r, m, e, a, b, d0u: V.norm(V.sub(REST[m], REST[r])), d0l: V.norm(V.sub(REST[e], REST[m])), h0, side, u0, bv0 };
+  }
+  LIMB.aL = limb(1, IX.shL, IX.elL, IX.wrL, [0, 0, -1]);
+  LIMB.aR = limb(-1, IX.shR, IX.elR, IX.wrR, [0, 0, -1]);
+  LIMB.lL = limb(1, IX.hipL, IX.knL, IX.anL, [0, 0, 1]);
+  LIMB.lR = limb(-1, IX.hipR, IX.knR, IX.anR, [0, 0, 1]);
+
+  const qs = (t) => t ? Q.euler(t[0] || 0, t[2] || 0, -(t[1] || 0)) : Q.id(); // [zgięcie, skłon w lewo(+), skręt w lewo(+)]
+
+  // dwuczłonowe IK: korzeń S, cel T, kierunek bieguna pole -> {E, u, v}
+  function ik2(S, T, a, b, pole, fallback) {
+    let d = V.dist(S, T); const u = d > 1e-6 ? V.norm(V.sub(T, S)) : [0, -1, 0];
+    const dmax = (a + b) * 0.9985, dmin = Math.abs(a - b) + 1;
+    d = Math.max(dmin, Math.min(dmax, d));
+    let v = V.perp(pole, u); if (V.len(v) < 1e-3) v = V.perp(fallback, u); if (V.len(v) < 1e-3) v = V.perp([0, 0, 1], u);
+    v = V.norm(v);
+    const ca = (a * a + d * d - b * b) / (2 * a * d), al = Math.acos(Math.max(-1, Math.min(1, ca)));
+    const E = V.add(S, V.add(V.mul(u, a * Math.cos(al)), V.mul(v, a * Math.sin(al))));
+    const W = V.add(S, V.mul(u, d));
+    return { E, W, u, v };
+  }
+  // obroty kości kończyny z pozycji stawów
+  function limbRot(L, S, E, W, u, v) {
+    const h = V.norm(V.cross(u, v));
+    const du = V.norm(V.sub(E, S)), dl = V.norm(V.sub(W, E));
+    return { ru: Q.map(L.d0u, L.h0, du, h), rl: Q.map(L.d0l, L.h0, dl, h), h };
+  }
+  function swingPole(L, u, G0) {
+    const ul = Q.rot(Q.conj(G0), u), a = L.u0;
+    const c = V.cross(a, ul), sn = V.len(c), cs = V.dot(a, ul);
+    const q = sn < 1e-6 ? (cs > 0 ? Q.id() : Q.axis(V.norm(V.perp([0, 0, 1], a)), 180)) : Q.axis(V.mul(c, 1 / sn), Math.atan2(sn, cs) * 180 / Math.PI);
+    return Q.rot(G0, Q.rot(q, L.bv0));
+  }
+  // kierunek zgięcia przy prawie prostym stawie: płynne przejście z rzeczywistego na biegun
+  function bendDir(v, pv, a) {
+    const lv = V.len(v), lim = 0.22 * a;
+    if (lv >= lim) return V.norm(v);
+    if (V.len(pv) < 1e-6) return lv > 1e-9 ? V.norm(v) : [0, 0, 1];
+    const t = lv / lim, sm = t * t * (3 - 2 * t);
+    let r = V.add(V.mul(V.norm(pv), 1 - sm), V.mul(lv > 1e-9 ? V.norm(v) : V.norm(pv), sm));
+    if (V.len(r) < 1e-6) r = pv;
+    return V.norm(r);
+  }
+  function sideOf(k) { return k.endsWith('L') ? 1 : -1; }
+  const swapLR = (j) => (j.endsWith('L') ? j.slice(0, -1) + 'R' : j.endsWith('R') ? j.slice(0, -1) + 'L' : j);
+  function mirrorSpec(s) {
+    if (!s) return s; const o = {};
+    for (const k in s) {
+      const v = s[k];
+      if (Array.isArray(v) && v.length === 3 && typeof v[0] === 'number' && k !== 'rel') o[k] = [-v[0], v[1], v[2]];
+      else if (v && typeof v === 'object' && !Array.isArray(v) && v.j) o[k] = Object.assign({}, v, { j: swapLR(v.j), o: v.o ? [-v.o[0], v.o[1], v.o[2]] : v.o });
+      else if (k === 'fy' || k === 'fr') o[k] = -v; else o[k] = v;
+    }
+    return o;
+  }
+  // przekształć wektor z układu lokalnego (rel: 'c' klatka, 'p' miednica, 'w' świat)
+  function relv(pose, out, rel, v, isPoint) {
+    if (v && typeof v === 'object' && !Array.isArray(v)) { // {j: staw, o: przesunięcie, r: układ przesunięcia ('c','p' lub nazwa stawu)}
+      let o = v.o || [0, 0, 0];
+      if (v.r && v.r !== 'w') o = Q.rot(out.G[v.r === 'c' ? IX.chest : v.r === 'p' ? IX.pelvis : IX[v.r]], o);
+      return isPoint ? V.add(out.P[IX[v.j]], o) : o;
+    }
+    if (!rel || rel === 'w') return v;
+    const j = rel === 'c' ? IX.chest : IX.pelvis;
+    const r = Q.rot(out.G[j], v);
+    return isPoint ? V.add(out.P[j], r) : r;
+  }
+
+  // Rozwiązanie pozy -> globalne obroty G[i] i pozycje P[i] stawów + dane dłoni/stóp
+  function solve(pose) {
+    const G = new Array(NJ), P = new Array(NJ);
+    const out = { G, P, hand: {}, foot: {} };
+    const R = pose.R || [0, 0, 0];
+    if (pose.Rq) { const q = pose.Rq, l = Math.hypot(q[0], q[1], q[2], q[3]) || 1; G[0] = [q[0] / l, q[1] / l, q[2] / l, q[3] / l]; } else G[0] = Q.euler(R[0], R[1], -(R[2] || 0)); P[0] = pose.P || REST[0];
+    const fk = (i, lq) => { const p = J[i][1]; G[i] = Q.mul(G[p], lq); P[i] = V.add(P[p], Q.rot(G[p], V.sub(REST[i], REST[p]))); };
+    fk(IX.spine, qs(pose.S)); fk(IX.chest, qs(pose.C)); fk(IX.neck, qs(pose.N)); fk(IX.head, qs(pose.H));
+    const sc = pose.sc || [0, 0];
+    const scL = pose.scL || sc, scR = pose.scR || sc;
+    fk(IX.clavL, Q.mul(Q.axis([0, 1, 0], -(scL[1] || 0)), Q.axis([0, 0, 1], scL[0] || 0)));
+    fk(IX.clavR, Q.mul(Q.axis([0, 1, 0], (scR[1] || 0)), Q.axis([0, 0, 1], -(scR[0] || 0))));
+    P[IX.shL] = V.add(P[IX.clavL], Q.rot(G[IX.clavL], V.sub(REST[IX.shL], REST[IX.clavL])));
+    P[IX.shR] = V.add(P[IX.clavR], Q.rot(G[IX.clavR], V.sub(REST[IX.shR], REST[IX.clavR])));
+    P[IX.hipL] = V.add(P[0], Q.rot(G[0], V.sub(REST[IX.hipL], REST[0])));
+    P[IX.hipR] = V.add(P[0], Q.rot(G[0], V.sub(REST[IX.hipR], REST[0])));
+    const chestL = Q.rot(G[IX.chest], [1, 0, 0]), chestF = Q.rot(G[IX.chest], [0, 0, 1]), chestU = Q.rot(G[IX.chest], [0, 1, 0]);
+    const pelF = Q.rot(G[0], [0, 0, 1]), pelU = Q.rot(G[0], [0, 1, 0]);
+    for (const k of ['lL', 'lR']) {
+      let s = pose[k] || (pose.l ? (k === 'lL' ? pose.l : mirrorSpec(pose.l)) : null);
+      solveLeg(k, s || {}, out, pose, pelF, pelU);
+      // palce: zgięcie w stawach śródstopno-palcowych (tp > 0 = palce w górę względem stopy)
+      const an = IX['an' + k[1]], ti = IX['toe' + k[1]];
+      const tp = Math.max(-20, Math.min(80, out.foot[k[1]].tp || 0));
+      G[ti] = Q.mul(G[an], Q.axis([1, 0, 0], -tp)); P[ti] = V.add(P[an], Q.rot(G[an], V.sub(REST[ti], REST[an])));
+    }
+    for (const k of ['aL', 'aR']) {
+      let s = pose[k] || (pose.a ? (k === 'aL' ? pose.a : mirrorSpec(pose.a)) : null);
+      solveArm(k, s || {}, out, pose, chestL, chestF, chestU);
+    }
+    return out;
+  }
+
+  function solveArm(k, s, out, pose, chestL, chestF, chestU) {
+    const L = LIMB[k], side = L.side, G = out.G, P = out.P;
+    const S = P[L.r];
+    const defPole = V.norm(V.add(V.mul(chestF, -1), V.add(V.mul(chestL, 0.35 * side), V.mul(chestU, -0.3))));
+    let pole = s.pole ? relv(pose, out, s.rel, s.pole) : defPole;
+    let W, F = null, N = null, style = 'flat', gp = null;
+    const restN = [-side, 0, 0];
+    if (s.p) { // dłoń płasko: punkt dłoni, kierunek palców, normalna dłoni (w stronę podłoża)
+      const p = relv(pose, out, s.rel, s.p, true).slice(); if (s.fl != null) p[1] = s.fl; F = V.norm(relv(pose, out, s.rel, s.f || [0, 0, 1]));
+      N = V.norm(V.perp(relv(pose, out, s.rel, s.n || [0, -1, 0]), F));
+      W = V.sub(V.sub(p, V.mul(F, PALM_F)), V.mul(N, PALM_N)); style = s.h || 'flat';
+    } else if (s.g) { // chwyt: oś drążka przechodzi przez pięść (w otworze zaciśniętych palców)
+      gp = relv(pose, out, s.rel, s.g, true).slice(); if (s.fl != null) gp[1] = s.fl;
+      style = s.h || 'fist';
+      W = V.sub(gp, V.mul(V.norm(V.sub(gp, S)), 8.0));
+      for (let it = 0; it < 3; it++) {
+        const r = ik2(S, W, L.a, L.b, pole, defPole);
+        setArm(k, L, out, S, r.E, r.W, r.u, r.v);
+        finishHand(k, s, out, pose, style, gp, chestL, restN);
+        const h = out.hand[k[1]];
+        const c = V.add(V.add(r.W, V.mul(h.F, GRIP_F)), V.mul(h.N, GRIP_N));
+        W = V.sub(W, V.sub(c, gp));
+      }
+      return;
+    } else if (s.w) { W = relv(pose, out, s.rel, s.w, true).slice(); if (s.fl != null) W[1] = s.fl; style = s.h || 'flat'; }
+    else { // kinematyka prosta: kierunek ramienia d i przedramienia fd
+      const d = V.norm(relv(pose, out, s.rel, s.d || [0.12 * side, -1, 0]));
+      const fd = V.norm(relv(pose, out, s.rel, s.fd || s.d || [0.1 * side, -1, 0.15]));
+      const E = V.add(S, V.mul(d, L.a)); W = V.add(E, V.mul(fd, L.b));
+      const u = V.norm(V.sub(W, S));
+      const pp = s.pole ? pole : swingPole(L, u, G[IX.chest]);
+      const v = bendDir(V.perp(V.sub(E, S), u), V.perp(pp, u), L.a);
+      setArm(k, L, out, S, E, W, u, v);
+      style = s.h || 'flat';
+      finishHand(k, s, out, pose, style, null, chestL, restN);
+      return;
+    }
+    const r = ik2(S, W, L.a, L.b, pole, defPole);
+    setArm(k, L, out, S, r.E, r.W, r.u, r.v);
+    finishHand(k, s, out, pose, style, gp, chestL, restN, F, N);
+  }
+  function setArm(k, L, out, S, E, W, u, v) {
+    const lr = limbRot(L, S, E, W, u, v);
+    out.G[L.r] = lr.ru; out.G[L.m] = lr.rl; out.P[L.m] = E; out.P[L.e] = W; (out.hinge = out.hinge || {})[k] = lr.h;
+  }
+  // anatomiczny zakres skrętu przedramienia (pronacja/supinacja względem zawiasu łokcia): miękkie ograniczenie,
+  // aktywne tylko przy zgiętym łokciu (przy prostym ręka obraca się cała w barku)
+  const TW0 = 80, TWL = 112;
+  function twistLimit(k, out, F, N, side) {
+    const L = LIMB[k], h = out.hinge && out.hinge[k]; if (!h) return N;
+    const P = out.P, u = V.norm(V.sub(P[L.m], P[L.r])), f = V.norm(V.sub(P[L.e], P[L.m]));
+    const bend = Math.acos(Math.max(-1, Math.min(1, V.dot(u, f)))) * 180 / Math.PI; if (bend < 18) return N;
+    const Nneu = V.norm(V.perp(V.mul(h, -side), F)), Npro = V.norm(V.cross(V.mul(Nneu, -side), F)); // jak w QA: Npro = h × F
+    if (!(V.len(Nneu) > 0.5)) return N;
+    const g = Math.atan2(V.dot(N, Npro), V.dot(N, Nneu)) * 180 / Math.PI, ag = Math.abs(g); if (ag <= TW0) return N;
+    const gl = Math.sign(g) * (TW0 + (TWL - TW0) * Math.tanh((ag - TW0) / (TWL - TW0)));
+    const w = bend >= 42 ? 1 : ((bend - 18) / 24) ** 2 * (3 - 2 * (bend - 18) / 24);
+    const gg = (g + (gl - g) * w) * Math.PI / 180;
+    return V.norm(V.add(V.mul(Nneu, Math.cos(gg)), V.mul(Npro, Math.sin(gg))));
+  }
+  function finishHand(k, s, out, pose, style, gp, chestL, restN, F0, N0) {
+    const L = LIMB[k], side = L.side, G = out.G, P = out.P, W = P[L.e];
+    let F = F0, N = N0;
+    const fore = V.norm(V.sub(W, P[L.m]));
+    if (!F) {
+      if (s.hf) F = V.norm(relv(pose, out, s.rel, s.hf));
+      else F = fore;
+    }
+    if (!N) {
+      const chestF = Q.rot(G[IX.chest], [0, 0, 1]), chestU = Q.rot(G[IX.chest], [0, 1, 0]);
+      let B = s.bar ? V.norm(relv(pose, out, s.rel, s.bar)) : chestL;
+      if (!s.bar) { // ręka w bok (przedramię wzdłuż osi barków): oś chwytu płynnie przechodzi na przód-tył, bez osobliwości
+        const kk = side * V.dot(F, chestL); if (kk > 0.45) { const t = Math.min(1, (kk - 0.45) / 0.45), sm = t * t * (3 - 2 * t); B = V.norm(V.add(V.mul(chestL, 1 - sm), V.mul(chestF, -side * sm))); }
+      }
+      if (V.dot(B, chestL) < 0 && !(V.dot(B, V.mul(chestF, -side)) > 0.5)) B = V.mul(B, -1);
+      let Np = V.perp(V.cross(B, F), F);
+      if (V.len(Np) < 1e-3) Np = V.perp(V.cross(chestL, F), F);
+      if (V.len(Np) < 1e-3) Np = V.perp([0, 0, -1], F);
+      Np = V.norm(Np);
+      let Nn = V.perp(V.mul(chestL, -side), F);
+      Nn = V.len(Nn) < 1e-3 ? V.norm(V.mul(V.cross(F, Np), -side)) : V.norm(Nn);
+      const gt = s.grip || (gp ? 'pro' : 'neu');
+      const fkArm = s.gsem === 'el' && !gp && s.p === undefined && s.g === undefined && s.w === undefined && !s.bar && out.hinge && out.hinge[k];
+      if (s.hn) N = V.norm(V.perp(relv(pose, out, s.rel, s.hn), F));
+      else if (fkArm) {
+        const h = out.hinge[k], t = (gt === 'pro' ? 90 : gt === 'sup' ? -90 : (s.ga || 0)) * Math.PI / 180;
+        const Nneu = V.mul(h, -side), Npro = V.cross(h, F);
+        N = V.perp(V.add(V.mul(Nneu, Math.cos(t)), V.mul(Npro, Math.sin(t))), F);
+        N = V.len(N) > 1e-6 ? V.norm(N) : Np;
+      }
+      else if (gt === 'pro') N = Np;
+      else if (gt === 'sup') N = V.mul(Np, -1);
+      else { // neutralny (dłonie do siebie); ga: +90 = nachwyt, -90 = podchwyt
+        const t = (s.ga || 0) * Math.PI / 180;
+        N = V.norm(V.add(V.mul(Nn, Math.cos(t)), V.mul(Np, Math.sin(t))));
+      }
+      N = twistLimit(k, out, F, N, side);
+    }
+    G[L.e] = Q.map(HAND0[k[1]].F, HAND0[k[1]].N, F, N);
+    const center = style === 'fist' ? V.add(V.add(W, V.mul(F, GRIP_F)), V.mul(N, GRIP_N)) : V.add(W, V.mul(F, PALM_F));
+    out.hand[k[1]] = { style, F, N, B: V.cross(N, F), c: center, W, gp }; // c = rzeczywisty punkt chwytu (rekwizyt nie "wisi" przy celu poza zasięgiem)
+  }
+
+  function solveLeg(k, s, out, pose, pelF, pelU) {
+    const L = LIMB[k], side = L.side, G = out.G, P = out.P, S = P[L.r];
+    const upright = Math.abs(pelU[1]) > 0.6;
+    const hd = upright ? pelF : V.mul(pelU, -1);
+    const heading = Math.atan2(hd[0], hd[2]) * 180 / Math.PI;
+    const defPole = V.norm(V.add(pelF, V.mul(Q.rot(G[0], [1, 0, 0]), 0.12 * side)));
+    const pole = s.pole ? relv(pose, out, s.rel, s.pole) : defPole;
+    let A, Rf = null, tp = s.tp || 0, fkPole = null;
+    const fy = s.fy != null ? s.fy : heading + 7 * side;
+    if (s.b) { // kontakt przodostopia: punkt, odchylenie stopy, uniesienie pięty
+      const ball = relv(pose, out, s.rel, s.b, true).slice(); if (s.fl != null) ball[1] = s.fl;
+      if (s.fq) { const q = s.fq, l = Math.hypot(q[0], q[1], q[2], q[3]) || 1; Rf = [q[0] / l, q[1] / l, q[2] / l, q[3] / l]; }
+      else { Rf = Q.mul(Q.axis([0, 1, 0], fy), Q.axis([1, 0, 0], s.hr || 0)); if (s.fr) Rf = Q.mul(Rf, Q.axis([0, 0, 1], s.fr)); }
+      A = V.add(ball, Q.rot(Rf, V.sub(REST[L.e], BALL[k[1]])));
+      if (s.tp == null) tp = Math.max(0, s.hr || 0);
+    } else if (s.a) {
+      A = relv(pose, out, s.rel, s.a, true).slice(); if (s.fl != null) A[1] = s.fl;
+    } else {
+      const d = V.norm(relv(pose, out, s.rel, s.d || [0, -1, 0]));
+      const sd = V.norm(relv(pose, out, s.rel, s.sd || s.d || [0, -1, 0]));
+      const E = V.add(S, V.mul(d, L.a)); A = V.add(E, V.mul(sd, L.b));
+      const u = V.norm(V.sub(A, S)); const pp = s.pole ? pole : swingPole(L, u, G[0]);
+      fkPole = bendDir(V.perp(V.sub(E, S), u), V.perp(pp, u), L.a);
+    }
+    const r = ik2(S, A, L.a, L.b, fkPole || pole, defPole);
+    const lr = limbRot(L, S, r.E, r.W, r.u, r.v);
+    G[L.r] = lr.ru; G[L.m] = lr.rl; P[L.m] = r.E; P[L.e] = r.W;
+    if (s.fq) { const q = s.fq, l = Math.hypot(q[0], q[1], q[2], q[3]) || 1; Rf = [q[0] / l, q[1] / l, q[2] / l, q[3] / l]; }
+    if (!Rf) {
+      const nearFloor = (s.ft === 'flat') || (!s.ft && s.ak == null && upright && A[1] < (s.floor || 0) + 12);
+      if (nearFloor) {
+        Rf = Q.axis([0, 1, 0], fy);
+        if (s.fp) Rf = Q.mul(Rf, Q.axis([1, 0, 0], -s.fp));
+      } else if (s.ft === 'abs') {
+        Rf = Q.mul(Q.axis([0, 1, 0], fy), Q.axis([1, 0, 0], -(s.fp || 0)));
+      } else {
+        Rf = Q.mul(G[L.m], Q.axis([1, 0, 0], -(s.ak != null ? s.ak : 0)));
+        if (s.fr) Rf = Q.mul(Rf, Q.axis([0, 0, 1], s.fr));
+      }
+    }
+    G[L.e] = Rf;
+    out.foot[k[1]] = { A: r.W, ball: V.add(r.W, Q.rot(Rf, V.sub(BALL[k[1]], REST[L.e]))), tp, v: r.v };
+  }
+
+  // Macierze skórowania (kolumnowe, 16 liczb na kość): T(P) * R(G) * T(-rest)
+  function skinMats(sol, arr) {
+    const out = arr || new Float32Array(NJ * 16);
+    for (let i = 0; i < NJ; i++) {
+      const q = sol.G[i], p = sol.P[i], r = REST[i];
+      const x = q[0], y = q[1], z = q[2], w = q[3];
+      const m00 = 1 - 2 * (y * y + z * z), m10 = 2 * (x * y + z * w), m20 = 2 * (x * z - y * w);
+      const m01 = 2 * (x * y - z * w), m11 = 1 - 2 * (x * x + z * z), m21 = 2 * (y * z + x * w);
+      const m02 = 2 * (x * z + y * w), m12 = 2 * (y * z - x * w), m22 = 1 - 2 * (x * x + y * y);
+      const o = i * 16;
+      out[o] = m00; out[o + 1] = m10; out[o + 2] = m20; out[o + 3] = 0;
+      out[o + 4] = m01; out[o + 5] = m11; out[o + 6] = m21; out[o + 7] = 0;
+      out[o + 8] = m02; out[o + 9] = m12; out[o + 10] = m22; out[o + 11] = 0;
+      out[o + 12] = p[0] - (m00 * r[0] + m01 * r[1] + m02 * r[2]);
+      out[o + 13] = p[1] - (m10 * r[0] + m11 * r[1] + m12 * r[2]);
+      out[o + 14] = p[2] - (m20 * r[0] + m21 * r[1] + m22 * r[2]);
+      out[o + 15] = 1;
+    }
+    return out;
+  }
+  // punkt w układzie kości (współrzędne spoczynkowe -> pozowane)
+  function at(sol, joint, restPoint) { const i = typeof joint === 'number' ? joint : IX[joint]; return V.add(sol.P[i], Q.rot(sol.G[i], V.sub(restPoint, REST[i]))); }
+
+  // środek masy (frakcje masy segmentów)
+  const SEG = [['pelvis', 'spine', 0.142], ['spine', 'chest', 0.139], ['chest', 'neck', 0.216], ['neck', null, 0.081],
+    ['shL', 'elL', 0.028], ['elL', 'wrL', 0.016], ['wrL', null, 0.006], ['shR', 'elR', 0.028], ['elR', 'wrR', 0.016], ['wrR', null, 0.006],
+    ['hipL', 'knL', 0.1], ['knL', 'anL', 0.0465], ['anL', null, 0.0145], ['hipR', 'knR', 0.1], ['knR', 'anR', 0.0465], ['anR', null, 0.0145]];
+  function com(sol) {
+    let c = [0, 0, 0], m = 0;
+    for (const [a, b, f] of SEG) {
+      let p;
+      if (b) p = V.lerp(sol.P[IX[a]], sol.P[IX[b]], 0.45);
+      else if (a === 'neck') p = at(sol, 'head', [0, 163, 1]);
+      else if (a.startsWith('wr')) p = at(sol, a, [REST[IX[a]][0], REST[IX[a]][1] - 7, 0]);
+      else p = at(sol, a, [REST[IX[a]][0], 4, REST[IX[a]][2] + 6]);
+      c = V.add(c, V.mul(p, f)); m += f;
+    }
+    return V.mul(c, 1 / m);
+  }
+  // wagi skórowania: przednia część stopy (przed linią przodostopia) przechodzi płynnie na kość palców
+  function toeSplit(pos, bj, bw, nv, ws) {
+    for (let i = 0; i < nv; i++) {
+      const y = pos[i * 3 + 1], z = pos[i * 3 + 2]; if (y > 9) continue;
+      for (const sd of ['L', 'R']) {
+        const an = IX['an' + sd], toe = IX['toe' + sd], bz = REST[toe][2];
+        const t = Math.max(0, Math.min(1, (z - (bz - 2.2)) / 3.2)); if (t <= 0) continue;
+        const sm = t * t * (3 - 2 * t);
+        let ka = -1; for (let k = 0; k < 4; k++) if (Math.round(bj[i * 4 + k]) === an && bw[i * 4 + k] > 0) ka = k;
+        if (ka < 0) continue;
+        let kf = -1; for (let k = 0; k < 4; k++) if (bw[i * 4 + k] === 0 || Math.round(bj[i * 4 + k]) === toe) { kf = k; break; }
+        if (kf < 0) { let mn = 1e9; for (let k = 0; k < 4; k++) if (k !== ka && bw[i * 4 + k] < mn) { mn = bw[i * 4 + k]; kf = k; } bw[i * 4 + ka] += bw[i * 4 + kf]; bw[i * 4 + kf] = 0; }
+        const w = bw[i * 4 + ka], mv = ws === 255 ? Math.round(w * sm) : w * sm;
+        bw[i * 4 + ka] = w - mv; bj[i * 4 + kf] = toe; bw[i * 4 + kf] = (bw[i * 4 + kf] || 0) + mv;
+      }
+    }
+  }
+  E3.SK = { J, IX, REST, NJ, BALL, LIMB, solve, skinMats, at, com, mirrorSpec, swapLR, toeSplit, PALM: [PALM_F, PALM_N], GRIP: [GRIP_F, GRIP_N] };
+})();
+
+;
+// ---- body.js ----
+// E3 — proceduralny model ciała (siatka w pozycji spoczynkowej) z mapą mięśni i wagami skórowania.
+(function () {
+  'use strict';
+  const { V, sstep } = E3; const SK = E3.SK, IX = SK.IX, REST = SK.REST;
+  const MUS = ['', 'chest', 'delt_f', 'delt_s', 'delt_r', 'biceps', 'triceps', 'forearm', 'lats', 'traps', 'serr', 'abs', 'obliq', 'erect', 'glutes', 'gmed', 'hipflex', 'quads', 'hams', 'adduct', 'calves', 'tib', 'neck'];
+  const MID = {}; MUS.forEach((k, i) => { if (k) MID[k] = i; });
+  const win = (x, a, b, s) => sstep(a - s, a + s, x) * (1 - sstep(b - s, b + s, x));
+  const ad = (t, c) => { let d = (t - c) % 360; if (d > 180) d -= 360; if (d < -180) d += 360; return d; };
+  const awin = (t, c, half, s) => { const d = Math.abs(ad(t, c)); return 1 - sstep(half - s, half + s, d); };
+  const g2 = (dx, sx, dy, sy) => Math.exp(-(dx * dx) / (sx * sx) - (dy * dy) / (sy * sy));
+  // interpolacja tablicy profilu [u, ...wartości] (Catmull-Rom)
+  function prof(tab) {
+    return function (u) {
+      const n = tab.length; if (u <= tab[0][0]) return tab[0].slice(1); if (u >= tab[n - 1][0]) return tab[n - 1].slice(1);
+      let i = 0; while (i < n - 2 && tab[i + 1][0] < u) i++;
+      const p0 = tab[Math.max(0, i - 1)], p1 = tab[i], p2 = tab[i + 1], p3 = tab[Math.min(n - 1, i + 2)];
+      const t = (u - p1[0]) / (p2[0] - p1[0]), t2 = t * t, t3 = t2 * t;
+      const out = [];
+      for (let k = 1; k < p1.length; k++) {
+        const m1 = (p2[k] - p0[k]) / (p2[0] - p0[0] || 1) * (p2[0] - p1[0]), m2 = (p3[k] - p1[k]) / (p3[0] - p1[0] || 1) * (p2[0] - p1[0]);
+        out.push((2 * t3 - 3 * t2 + 1) * p1[k] + (t3 - 2 * t2 + t) * m1 + (-2 * t3 + 3 * t2) * p2[k] + (t3 - t2) * m2);
+      }
+      return out;
+    };
+  }
+  function Builder() { this.P = []; this.N = []; this.SKN = []; this.MU = []; this.GR = []; this.I = []; this.nv = 0; }
+  // spec: us (pierścienie), m (segmenty), cen(u), fr(u)->{a,e1,e2}, rad(u,th)->[r1,r2] (r1 wzdłuż e1=przód, r2 wzdłuż e2=bok), ex (wykładnik), bump(u,th,x)
+  // skin(u,th,p)->[b0,b1,w0], mus(u,th,p)->[[id,w]...], gr, cap0, cap1
+  Builder.prototype.loft = function (sp) {
+    const m = sp.m || 32, rings = [];
+    const pts = (u, th, sc, off) => {
+      const f = sp.fr(u), c = sp.cen(u), r = sp.rad(u, th);
+      const tr = th * Math.PI / 180, ct = Math.cos(tr), st = Math.sin(tr), n = sp.ex ? sp.ex(u) : 2;
+      const pc = Math.sign(ct) * Math.pow(Math.abs(ct), 2 / n), ps = Math.sign(st) * Math.pow(Math.abs(st), 2 / n);
+      const r1 = Array.isArray(r[0]) ? (ct >= 0 ? r[0][0] : r[0][1]) : r[0];
+      let rv = V.add(V.mul(f.e1, pc * r1), V.mul(f.e2, ps * r[1]));
+      const b = sp.bump ? sp.bump(u, th, rv) : 0;
+      if (b) rv = V.add(rv, V.mul(V.norm(rv), b));
+      return V.add(V.add(c, V.mul(rv, sc)), V.mul(f.a, off));
+    };
+    const us = sp.us, K = 5;
+    if (sp.cap0) for (let k = K; k >= 1; k--) { const ph = k / K * Math.PI / 2; rings.push({ u: us[0], sc: Math.max(0.03, Math.cos(ph)), off: -sp.cap0 * Math.sin(ph) }); }
+    us.forEach((u) => rings.push({ u, sc: 1, off: 0 }));
+    if (sp.cap1) for (let k = 1; k <= K; k++) { const ph = k / K * Math.PI / 2; rings.push({ u: us[us.length - 1], sc: Math.max(0.03, Math.cos(ph)), off: sp.cap1 * Math.sin(ph) }); }
+    const base = this.nv;
+    const f0 = sp.fr(us[Math.floor(us.length / 2)]);
+    const flip = V.dot(V.cross(f0.a, f0.e2), f0.e1) < 0;
+    for (const rg of rings) {
+      for (let j = 0; j < m; j++) {
+        const th = j / m * 360;
+        const p = pts(rg.u, th, rg.sc, rg.off);
+        this.P.push(p); this.N.push([0, 0, 0]);
+        const sk = sp.skin(rg.u, th, p); this.SKN.push(sk);
+        let mu = sp.mus ? sp.mus(rg.u, th, p) : [];
+        mu = mu.filter((x) => x[1] > 0.01).sort((a, b) => b[1] - a[1]);
+        const a = mu[0] || [0, 0], b2 = mu[1] || [0, 0];
+        this.MU.push([a[0], Math.min(1, a[1]), b2[0], Math.min(1, b2[1])]);
+        this.GR.push(sp.gr || 0);
+      }
+    }
+    for (let r = 0; r < rings.length - 1; r++) {
+      for (let j = 0; j < m; j++) {
+        const a = base + r * m + j, b = base + r * m + (j + 1) % m, c = base + (r + 1) * m + j, d = base + (r + 1) * m + (j + 1) % m;
+        if (flip) this.I.push(a, b, c, b, d, c); else this.I.push(a, c, b, b, c, d);
+      }
+    }
+    this.nv += rings.length * m;
+  };
+  Builder.prototype.normals = function () {
+    const P = this.P, N = this.N, I = this.I;
+    for (let i = 0; i < I.length; i += 3) {
+      const a = P[I[i]], b = P[I[i + 1]], c = P[I[i + 2]];
+      const n = V.cross(V.sub(b, a), V.sub(c, a));
+      for (let k = 0; k < 3; k++) { const q = N[I[i + k]]; q[0] += n[0]; q[1] += n[1]; q[2] += n[2]; }
+    }
+    for (let i = 0; i < N.length; i++) N[i] = V.norm(N[i]);
+  };
+  Builder.prototype.arrays = function () {
+    const n = this.nv;
+    const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), skn = new Float32Array(n * 3), mu = new Float32Array(n * 4), gr = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      pos.set(this.P[i], i * 3); nor.set(this.N[i], i * 3); skn.set(this.SKN[i], i * 3); mu.set(this.MU[i], i * 4); gr[i] = this.GR[i];
+    }
+    const idx = n > 65535 ? new Uint32Array(this.I) : new Uint16Array(this.I);
+    return { pos, nor, skn, mu, gr, idx, count: this.I.length };
+  };
+  const fr2 = (a, hint, side) => { const A = V.norm(a); const e1 = V.norm(V.perp(hint, A)); return { a: A, e1, e2: V.mul(V.norm(V.cross(e1, A)), side) }; };
+  const rng = (a, b, n) => { const o = []; for (let i = 0; i <= n; i++) o.push(a + (b - a) * i / n); return o; };
+  const mix2 = (b0, b1, w0) => [b0, b1, Math.max(0, Math.min(1, w0))];
+
+  // ---------- TUŁÓW + SZYJA ----------
+  const TORSO = prof([
+    // y, W, Df, Db, Cz
+    [78, 5.5, 4.2, 4.2, 0], [80, 11, 7, 8.4, 0], [83, 14.6, 8.4, 10.6, -0.4], [87, 16.4, 9, 11.8, -0.5], [92, 17, 9.1, 10.8, 0],
+    [97, 16, 9.1, 9, 0], [101, 14.6, 9.1, 7.6, 0.3], [106, 13.7, 9.4, 7.5, 0.3], [111, 13.9, 9.8, 8, 0.3], [116, 14.6, 10.3, 8.6, 0.2],
+    [121, 15.6, 11, 9.4, 0], [126, 16.4, 11.8, 10, 0], [131, 16.9, 12, 10.1, -0.3], [135, 17.1, 11.4, 9.9, -0.6], [139, 16.3, 9.9, 9.5, -1],
+    [142, 14.6, 7.6, 8.5, -1.5], [144.5, 11, 6.1, 7.2, -2], [146.5, 7.4, 5.4, 6.0, -2.5], [150, 6.0, 5.2, 5.6, -2.4], [155, 5.6, 5.1, 5.4, -1.8], [157.5, 5.4, 5, 5.2, -1.6]
+  ]);
+  function torsoBump(y, th, rv) {
+    const x = rv[0], z = rv[2], ax = Math.abs(x); let b = 0;
+    if (z > 0) {
+      const dy = y - 131.5;
+      b += 1.35 * Math.exp(-Math.pow((ax - 8.8) / 6.4, 2) - Math.pow(dy / (dy < 0 ? 3.6 : 7.5), 2)) * (1 - sstep(15, 18, ax));
+      b -= 0.4 * Math.exp(-Math.pow(x / 1.3, 2)) * win(y, 121, 140, 2);
+      const wy = win(y, 96, 121.5, 1.5);
+      b += 0.6 * Math.exp(-Math.pow((ax - 3.7) / 2.6, 2)) * wy;
+      b -= 0.35 * Math.exp(-Math.pow(x / 0.85, 2)) * wy;
+      for (const yi of [106.5, 112.2, 117.8]) b -= 0.28 * Math.exp(-Math.pow((y - yi) / 0.75, 2)) * Math.exp(-Math.pow((ax - 3.7) / 3.4, 2));
+      b += 0.35 * Math.exp(-Math.pow((y - 141.6) / 0.9, 2)) * win(ax, 2.5, 13, 1.5);
+      b += 0.3 * win(y, 97, 115, 3) * awin(th, 75, 22, 10);
+    } else {
+      b += 1.25 * win(y, 112, 135, 4) * Math.exp(-Math.pow((Math.abs(ad(th, 180)) - 52) / 20, 2));
+      b += 0.6 * g2(ax - 9.2, 4, y - 131, 5);
+      b -= 0.6 * Math.exp(-Math.pow(x / 1.3, 2)) * win(y, 99, 141, 3);
+      b += 0.6 * Math.exp(-Math.pow((ax - 3.3) / 2, 2)) * win(y, 97, 118, 3);
+      b += 1.7 * g2(ax - 8.2, 6, y - 86.5, 5.6);
+      b -= 1.25 * Math.exp(-Math.pow(x / 1.0, 2)) * win(y, 79, 96, 2);
+      b += 0.9 * win(y, 139.5, 146.5, 1.6) * win(ax, 3.5, 12.5, 2.5);
+    }
+    return b;
+  }
+  function torsoMus(y, th, p) {
+    const x = p[0], z = p[2], ax = Math.abs(x), back = Math.abs(ad(th, 180)) < 90; const o = [];
+    const front = !back;
+    o.push([MID.chest, front ? win(y, 122.5, 141.5, 1.5) * win(ax, 1.4, 17.5, 1.2) * (1 - awin(th, 90, 14, 8) * 0.0) : 0]);
+    o.push([MID.abs, front ? win(y, 96.5, 121.5, 1.2) * (1 - sstep(5.6, 7.2, ax)) : 0]);
+    o.push([MID.obliq, win(y, 95, 121, 2) * (awin(th, 82, 30, 10) + awin(th, -82, 30, 10)) * (1 - sstep(5.6, 7.2, front ? ax : 99))]);
+    o.push([MID.serr, win(y, 119, 129.5, 1.5) * (awin(th, 92, 15, 6) + awin(th, -92, 15, 6))]);
+    o.push([MID.lats, win(y, 103, 137, 3) * (awin(th, 132, 26, 8) + awin(th, -132, 26, 8))]);
+    o.push([MID.traps, back ? Math.max(win(y, 124, 147, 2) * (1 - sstep(10.5, 13, ax)) * awin(th, 180, 62, 8), win(y, 139.5, 147, 1.5) * win(ax, 3, 15.5, 2) * (z < 3 ? 1 : 0)) : win(y, 140.5, 147, 1.5) * win(ax, 4.5, 13, 2) * (z < 2 ? 1 : 0)]);
+    o.push([MID.erect, back ? win(y, 95, 122, 2) * (1 - sstep(5, 6.8, ax)) : 0]);
+    o.push([MID.glutes, back ? win(y, 79, 97.5, 1.5) * awin(th, 180, 75, 12) : 0]);
+    o.push([MID.gmed, win(y, 88, 100, 2) * (awin(th, 95, 20, 8) + awin(th, -95, 20, 8))]);
+    o.push([MID.hipflex, front ? win(y, 85.5, 95, 1.5) * win(ax, 4.5, 11.5, 1.5) : 0]);
+    o.push([MID.neck, win(y, 147, 158, 1)]);
+    return o;
+  }
+  function torsoSkin(y, th, p) {
+    const ax = Math.abs(p[0]);
+    if (y > 145.4 && ax < 9) { const w = sstep(145.5, 149.5, y); return mix2(IX.chest, IX.neck, 1 - w); }
+    if (y > 125) {
+      const c = sstep(10.2, 15.5, ax) * sstep(134.5, 140.5, y) * 0.88;
+      return mix2(IX.chest, p[0] > 0 ? IX.clavL : IX.clavR, 1 - c);
+    }
+    if (y > 115) return mix2(IX.spine, IX.chest, 1 - sstep(115, 125, y));
+    if (y > 107) return mix2(IX.spine, IX.chest, 1);
+    if (y > 97) return mix2(IX.pelvis, IX.spine, 1 - sstep(97, 107, y));
+    return mix2(IX.pelvis, IX.spine, 1);
+  }
+  // ---------- GŁOWA ----------
+  const HEAD = prof([[-3, 2.2, 2.6, 2.0, 3.0], [-1, 5.0, 6.0, 4.6, 3.4], [1.5, 6.3, 8.3, 6.3, 3.0], [4.5, 7.0, 9.2, 8.0, 2.2], [8, 7.45, 9.6, 9.6, 1.5],
+    [11, 7.75, 9.4, 10.2, 1.0], [14, 7.6, 8.8, 10.0, 0.6], [17, 6.8, 7.6, 9.0, 0.2], [19.5, 5.0, 5.4, 6.6, 0], [21, 2.6, 2.8, 3.3, 0], [21.6, 0.5, 0.6, 0.6, 0]]);
+  function headBump(y, th, rv) {
+    const x = rv[0], z = rv[2], ax = Math.abs(x); let b = 0;
+    if (z > 0) {
+      b += 1.25 * Math.exp(-Math.pow(x / 1.15, 2)) * win(y, 5.6, 10, 1.2) * (0.55 + 0.45 * sstep(10, 5.6, y));
+      b += 0.35 * Math.exp(-Math.pow((y - 10.6) / 0.9, 2)) * (1 - sstep(4.5, 6.5, ax));
+      b -= 0.35 * g2(ax - 3.2, 1.6, y - 8.8, 1.1);
+      b += 0.4 * Math.exp(-Math.pow(x / 2.4, 2)) * win(y, -1, 1.6, 0.8);
+      b += 0.25 * Math.exp(-Math.pow(x / 1.8, 2)) * win(y, 3.2, 4.2, 0.4);
+    }
+    b += 1.0 * win(y, 6, 10.6, 0.8) * (awin(th, 92, 9, 4) + awin(th, -92, 9, 4));
+    return b;
+  }
+  // ---------- KOŃCZYNY ----------
+  function limbFrame(A, B, side) {
+    const a = V.norm(V.sub(B, A)); const e1 = V.norm(V.perp([0, 0, 1], a)); const e2 = V.mul(V.norm(V.cross(e1, a)), side);
+    return { a, e1, e2, L: V.dist(A, B) };
+  }
+  const UPPER = prof([[-0.05, 4.9, 5.0], [0.1, 5.0, 4.9], [0.3, 4.75, 4.4], [0.5, 4.55, 4.15], [0.7, 4.1, 3.85], [0.85, 3.75, 3.75], [1.0, 3.6, 3.9], [1.06, 3.5, 3.9]]);
+  const DELT = prof([[-0.27, 2.6, 2.3], [-0.2, 4.9, 4.4], [-0.1, 6.1, 5.6], [0.04, 6.35, 5.95], [0.2, 5.75, 5.45], [0.34, 5.0, 4.75], [0.46, 4.55, 4.35], [0.52, 4.0, 3.8]]);
+  const FORE = prof([[-0.06, 3.9, 4.15], [0.08, 4.25, 4.45], [0.25, 4.15, 4.0], [0.45, 3.7, 3.4], [0.65, 3.15, 2.8], [0.85, 2.75, 2.15], [1.0, 2.7, 1.95], [1.04, 2.6, 1.9]]);
+  const THIGH = prof([[-0.14, 8.3, 8.6], [0.0, 8.6, 8.9], [0.15, 8.3, 8.4], [0.35, 7.6, 7.5], [0.55, 6.8, 6.6], [0.75, 5.9, 5.6], [0.9, 5.2, 5.1], [1.0, 5.0, 5.2], [1.05, 4.9, 5.2]]);
+  const SHANK = prof([[-0.06, 5.2, 5.4], [0.06, 4.9, 5.0], [0.25, 4.95, 4.75], [0.45, 4.3, 4.05], [0.65, 3.5, 3.3], [0.85, 2.9, 2.9], [0.97, 2.8, 3.2], [1.03, 2.7, 3.1]]);
+  const FOOT = prof([[-6.8, 2.4, 4.6, 0], [-5.6, 3.3, 6.4, 0], [-3, 3.45, 7.8, 0], [0, 3.6, 8.3, 0], [3, 3.9, 7.0, 0.2], [7, 4.3, 5.4, 0.45], [11, 4.7, 4.2, 0.55], [14, 4.85, 3.4, 0.45], [17, 4.4, 2.8, 0.2], [19, 3.4, 2.3, 0], [19.9, 1.6, 1.4, 0]]);
+
+  function build(onlyExtras) {
+    const B = new Builder();
+    if (!onlyExtras) {
+    // tułów
+    B.loft({
+      us: rng(78, 157.5, 52), m: 48, cap0: 2.4, cap1: 0,
+      cen: (y) => [0, y, TORSO(y)[3]], fr: () => ({ a: [0, 1, 0], e1: [0, 0, 1], e2: [1, 0, 0] }),
+      rad: (y) => { const t = TORSO(y); return [[t[1], t[2]], t[0]]; }, ex: (y) => 2.05 + 0.3 * win(y, 86, 138, 4),
+      bump: torsoBump, skin: torsoSkin, mus: torsoMus
+    });
+    // głowa
+    const H0 = REST[IX.head];
+    B.loft({
+      us: rng(-3, 21.6, 30), m: 40, cap0: 1.2, cap1: 0,
+      cen: (y) => [0, H0[1] + y, H0[2] + HEAD(y)[3]], fr: () => ({ a: [0, 1, 0], e1: [0, 0, 1], e2: [1, 0, 0] }),
+      rad: (y) => { const t = HEAD(y); return [[t[1], t[2]], t[0]]; }, ex: () => 2.1,
+      bump: headBump, skin: () => [IX.head, IX.head, 1], mus: () => []
+    });
+    }
+    for (const side of [1, -1]) {
+      const s = side > 0 ? 'L' : 'R';
+      const SH = REST[IX['sh' + s]], EL = REST[IX['el' + s]], WR = REST[IX['wr' + s]];
+      const HI = REST[IX['hip' + s]], KN = REST[IX['kn' + s]], AN = REST[IX['an' + s]];
+      const ua = limbFrame(SH, EL, side);
+      const thA = (th) => th; // θ: 0 przód, 90 bok (na zewnątrz), 180 tył, 270 przyśrodkowo
+      const fa = limbFrame(EL, WR, side);
+      if (!onlyExtras) {
+      // ramię
+      B.loft({
+        us: rng(-0.05, 1.06, 18), m: 28,
+        cen: (u) => V.add(SH, V.mul(ua.a, u * ua.L)), fr: () => ua, rad: (u) => { const t = UPPER(u); return [t[0], t[1]]; },
+        bump: (u, th) => 0.95 * awin(th, 0, 45, 18) * Math.exp(-Math.pow((u - 0.58) / 0.2, 2)) + 1.0 * awin(th, 188, 55, 20) * Math.exp(-Math.pow((u - 0.38) / 0.22, 2)) + 0.45 * awin(th, 135, 22, 12) * Math.exp(-Math.pow((u - 0.34) / 0.15, 2)),
+        skin: (u) => mix2(IX['sh' + s], IX['el' + s], 1 - 0.5 * sstep(0.8, 1.06, u)),
+        mus: (u, th) => [[MID.biceps, awin(th, 0, 52, 14) * win(u, 0.12, 0.92, 0.06)], [MID.triceps, awin(th, 185, 68, 16) * win(u, 0.04, 0.9, 0.06)], [MID.delt_s, win(u, -0.1, 0.2, 0.06) * awin(th, 90, 70, 15)]]
+      });
+      // naramienny
+      B.loft({
+        us: rng(-0.27, 0.52, 16), m: 32, cap0: 1.8,
+        cen: (u) => V.add(V.add(SH, V.mul(ua.a, u * ua.L)), V.mul(ua.e2, 0.7)), fr: () => ua,
+        rad: (u, th) => { const t = DELT(u); const md = awin(th, 270, 55, 25); return [t[0] * (1 - 0.18 * md), t[1] * (1 - 0.3 * md)]; },
+        skin: (u) => mix2(IX['clav' + s], IX['sh' + s], 1 - sstep(-0.14, 0.2, u)),
+        mus: (u, th) => [[MID.delt_f, awin(th, -15, 52, 14)], [MID.delt_s, awin(th, 90, 48, 14)], [MID.delt_r, awin(th, 188, 52, 14)]]
+      });
+      // przedramię (θ 0 = strona kciuka)
+      B.loft({
+        us: rng(-0.06, 1.04, 16), m: 26,
+        cen: (u) => V.add(EL, V.mul(fa.a, u * fa.L)), fr: () => fa, rad: (u) => { const t = FORE(u); return [t[0], t[1]]; },
+        bump: (u, th) => 0.75 * awin(th, 25, 35, 15) * Math.exp(-Math.pow((u - 0.17) / 0.14, 2)) + 0.4 * awin(th, 270, 45, 18) * Math.exp(-Math.pow((u - 0.25) / 0.18, 2)) + 0.35 * awin(th, 110, 40, 18) * Math.exp(-Math.pow((u - 0.25) / 0.18, 2)),
+        skin: (u) => mix2(IX['el' + s], IX['sh' + s], 1 - 0.5 * (1 - sstep(-0.06, 0.13, u))),
+        mus: (u) => [[MID.forearm, win(u, 0.0, 0.8, 0.06)]]
+      });
+      }
+      // dłonie: pięść (gr 1/3) i otwarta (gr 2/4) — współrzędne lokalne nadgarstka, palce w dół (-Y), kciuk w przód (+Z), grzbiet na zewnątrz
+      const gF = side > 0 ? 1 : 3, gO = side > 0 ? 2 : 4;
+      const W0 = WR;
+      const local = (p) => V.add(W0, p);
+      B.loft({ // pięść
+        us: rng(0, 9.6, 12), m: 24, cap0: 1.0, cap1: 1.8, gr: gF,
+        cen: (u) => local([side * (0.35 - 0.5 * sstep(5.5, 9.6, u)), -u, 0.2]), fr: () => fr2([0, -1, 0], [0, 0, 1], side),
+        rad: (u) => { const w = 2.6 + 1.7 * sstep(0, 3.8, u) - 0.3 * sstep(8, 9.6, u); const t = 2.0 + 0.45 * sstep(1, 4, u) + 0.9 * (sstep(5, 8, u) - 0.5 * sstep(8.6, 9.6, u)); return [w, t]; },
+        ex: () => 3.2, skin: () => [IX['wr' + s], IX['wr' + s], 1], mus: () => []
+      });
+      B.loft({ // kciuk zaciśnięty
+        us: rng(0, 1, 6), m: 12, cap0: 0.9, cap1: 0.9, gr: gF,
+        cen: (u) => local(V.lerp([side * -0.6, -2.0, 3.0], [side * -2.6, -7.6, 1.6], u)), fr: () => fr2([side * -2, -5.6, -1.4], [0, 0, 1], side),
+        rad: (u) => [1.25 - 0.25 * u, 1.05 - 0.2 * u], skin: () => [IX['wr' + s], IX['wr' + s], 1], mus: () => []
+      });
+      B.loft({ // dłoń otwarta (lekko ugięte palce)
+        us: rng(0, 18.2, 22), m: 24, cap0: 0.9, cap1: 0.8, gr: gO,
+        cen: (u) => { const c = sstep(9.5, 18.2, u); return local([side * (0.2 - 2.4 * c * c), -u, 0.25 - 0.4 * c]); },
+        fr: (u) => { const c = sstep(9.5, 18.2, u); return fr2([side * -0.55 * c, -1, 0], [0, 0, 1], side); },
+        rad: (u) => { const w = 2.7 + 1.5 * sstep(0, 4, u) + 0.0 * u - 0.5 * sstep(10, 13, u) - 1.1 * sstep(15.5, 18.2, u); const t = 1.6 + 0.35 * sstep(1, 4, u) - 0.55 * sstep(9, 12, u) - 0.25 * sstep(15, 18, u); return [w, t]; },
+        ex: () => 2.8, skin: () => [IX['wr' + s], IX['wr' + s], 1], mus: () => []
+      });
+      B.loft({ // kciuk otwarty
+        us: rng(0, 1, 6), m: 12, cap0: 0.9, cap1: 0.9, gr: gO,
+        cen: (u) => local(V.lerp([side * -0.4, -2.2, 3.0], [side * -1.6, -10.2, 5.6], u)), fr: () => fr2([side * -1.2, -8, 2.6], [0, 0, 1], side),
+        rad: (u) => [1.2 - 0.25 * u, 1.05 - 0.2 * u], skin: () => [IX['wr' + s], IX['wr' + s], 1], mus: () => []
+      });
+      // udo
+      const th = limbFrame(HI, KN, side);
+      if (!onlyExtras) {
+      B.loft({
+        us: rng(-0.14, 1.05, 22), m: 32,
+        cen: (u) => V.add(V.add(HI, V.mul(th.a, u * th.L)), V.mul(th.e2, 0.9 * (1 - sstep(0, 0.6, u)))), fr: () => th,
+        rad: (u) => { const t = THIGH(u); return [t[0], t[1]]; },
+        bump: (u, t) => 0.7 * awin(t, 0, 40, 18) * Math.exp(-Math.pow((u - 0.45) / 0.25, 2)) + 0.75 * awin(t, 78, 30, 15) * Math.exp(-Math.pow((u - 0.5) / 0.22, 2)) + 1.0 * awin(t, -48, 24, 12) * Math.exp(-Math.pow((u - 0.82) / 0.09, 2)) + 0.6 * awin(t, 182, 45, 18) * Math.exp(-Math.pow((u - 0.45) / 0.25, 2)) + 0.6 * awin(t, -100, 30, 15) * Math.exp(-Math.pow((u - 0.2) / 0.18, 2)) + 0.7 * awin(t, 0, 22, 10) * Math.exp(-Math.pow((u - 1.0) / 0.045, 2)),
+        skin: (u) => u < 0.4 ? mix2(IX['hip' + s], IX.pelvis, 1 - 0.45 * (1 - sstep(-0.14, 0.06, u))) : mix2(IX['hip' + s], IX['kn' + s], 1 - 0.5 * sstep(0.84, 1.05, u)),
+        mus: (u, t) => [[MID.quads, awin(t, 10, 72, 14) * win(u, 0.04, 0.97, 0.05)], [MID.adduct, awin(t, -108, 40, 14) * win(u, -0.12, 0.62, 0.08)], [MID.hams, awin(t, 180, 62, 14) * win(u, 0.08, 0.92, 0.06)], [MID.glutes, awin(t, 175, 80, 15) * (1 - sstep(0.0, 0.12, u))], [MID.gmed, awin(t, 90, 32, 12) * (1 - sstep(0.03, 0.16, u))], [MID.hipflex, awin(t, -12, 36, 12) * (1 - sstep(-0.04, 0.08, u))]]
+      });
+      // podudzie
+      const sh = limbFrame(KN, AN, side);
+      B.loft({
+        us: rng(-0.06, 1.03, 20), m: 28,
+        cen: (u) => V.add(KN, V.mul(sh.a, u * sh.L)), fr: () => sh, rad: (u) => { const t = SHANK(u); return [t[0], t[1]]; },
+        bump: (u, t) => 1.55 * awin(t, 182, 42, 18) * Math.exp(-Math.pow((u - 0.29) / 0.14, 2)) + 0.5 * awin(t, -150, 30, 15) * Math.exp(-Math.pow((u - 0.36) / 0.12, 2)) + 0.45 * awin(t, 180, 60, 20) * Math.exp(-Math.pow((u - 0.56) / 0.12, 2)) + 0.45 * awin(t, 38, 22, 12) * Math.exp(-Math.pow((u - 0.3) / 0.2, 2)) + 0.5 * (awin(t, 90, 15, 8) + awin(t, -90, 15, 8)) * Math.exp(-Math.pow((u - 0.97) / 0.035, 2)),
+        skin: (u) => mix2(IX['kn' + s], IX['hip' + s], 1 - 0.5 * (1 - sstep(-0.06, 0.1, u))),
+        mus: (u, t) => [[MID.calves, awin(t, 180, 68, 14) * win(u, 0.05, 0.78, 0.06)], [MID.tib, awin(t, 35, 30, 12) * win(u, 0.1, 0.7, 0.06)]]
+      });
+      }
+      // stopa (but)
+      const A0 = AN;
+      B.loft({
+        us: rng(-6.8, 19.9, 22), m: 26, cap0: 1.0, cap1: 0.7,
+        cen: (z) => { const f = FOOT(z); return [A0[0] + side * (0.6 - f[2]), f[1] / 2 - 0.0, A0[2] + 1.5 + z]; },
+        fr: () => fr2([0, 0, 1], [0, 1, 0], side),
+        rad: (z, t) => { const f = FOOT(z); return [[f[1] / 2, f[1] / 2], f[0]]; },
+        ex: (z) => 2.6, skin: () => [IX['an' + s], IX['an' + s], 1], mus: () => [], gr: 5
+      });
+    }
+    B.normals();
+    return B.arrays();
+  }
+  E3.BODY = { build, MUS, MID, Builder, prof, win, awin };
+})();
+
+;
+// ---- gear.js ----
+// E3 — geometria sprzętu: prymitywy (zaokrąglony prostopadłościan, walec, kula, torus) i modele urządzeń.
+(function () {
+  'use strict';
+  const { V, Q, M } = E3;
+  // materiał: kolor rgb + rodzaj w kanale alfa: 0 malowany, 0.33 guma/tapicerka, 0.66 tworzywo, 1 metal (chrom)
+  const C = {
+    frame: [0.17, 0.18, 0.205, 0], frameL: [0.3, 0.31, 0.34, 0], pad: [0.09, 0.09, 0.1, 0.33], rubber: [0.06, 0.06, 0.065, 0.33],
+    chrome: [0.8, 0.82, 0.85, 1], steel: [0.62, 0.64, 0.68, 1], plate: [0.12, 0.12, 0.13, 0.33], mat: [0.15, 0.2, 0.32, 0.33],
+    wood: [0.55, 0.42, 0.3, 0.66], wall: [0.2, 0.21, 0.24, 0.66], white: [0.85, 0.86, 0.88, 0.66], cable: [0.08, 0.08, 0.09, 0.66],
+    band: [0.86, 0.33, 0.25, 0.66], bandG: [0.3, 0.7, 0.45, 0.66], ball: [0.32, 0.46, 0.78, 0.66], accent: [0.85, 0.55, 0.2, 0], red: [0.75, 0.2, 0.2, 0.33]
+  };
+  function Geo() { this.p = []; this.n = []; this.c = []; this.i = []; }
+  Geo.prototype.push = function (pos, nor, idx, col, mtx) {
+    const base = this.p.length / 3;
+    for (let k = 0; k < pos.length; k += 3) {
+      const p = mtx ? M.xf(mtx, [pos[k], pos[k + 1], pos[k + 2]]) : [pos[k], pos[k + 1], pos[k + 2]];
+      let n = [nor[k], nor[k + 1], nor[k + 2]];
+      if (mtx) n = V.norm([mtx[0] * n[0] + mtx[4] * n[1] + mtx[8] * n[2], mtx[1] * n[0] + mtx[5] * n[1] + mtx[9] * n[2], mtx[2] * n[0] + mtx[6] * n[1] + mtx[10] * n[2]]);
+      this.p.push(p[0], p[1], p[2]); this.n.push(n[0], n[1], n[2]); this.c.push(Math.pow(col[0], 2.2), Math.pow(col[1], 2.2), Math.pow(col[2], 2.2), col[3]);
+    }
+    for (const x of idx) this.i.push(base + x);
+    return this;
+  };
+  Geo.prototype.merge = function (g, mtx) {
+    const base = this.p.length / 3;
+    for (let k = 0; k < g.p.length; k += 3) {
+      const p = mtx ? M.xf(mtx, [g.p[k], g.p[k + 1], g.p[k + 2]]) : [g.p[k], g.p[k + 1], g.p[k + 2]];
+      let n = [g.n[k], g.n[k + 1], g.n[k + 2]];
+      if (mtx) n = V.norm([mtx[0] * n[0] + mtx[4] * n[1] + mtx[8] * n[2], mtx[1] * n[0] + mtx[5] * n[1] + mtx[9] * n[2], mtx[2] * n[0] + mtx[6] * n[1] + mtx[10] * n[2]]);
+      this.p.push(p[0], p[1], p[2]); this.n.push(n[0], n[1], n[2]);
+    }
+    for (const x of g.c) this.c.push(x);
+    for (const x of g.i) this.i.push(base + x);
+    return this;
+  };
+  Geo.prototype.arrays = function () {
+    return { pos: new Float32Array(this.p), nor: new Float32Array(this.n), col: new Float32Array(this.c), idx: this.p.length / 3 > 65535 ? new Uint32Array(this.i) : new Uint16Array(this.i), count: this.i.length };
+  };
+  // ---------- prymitywy (lokalnie, wymiary w cm) ----------
+  function rbox(sx, sy, sz, r) {
+    const h = [sx / 2, sy / 2, sz / 2]; r = Math.min(r == null ? 0.8 : r, h[0] * 0.95, h[1] * 0.95, h[2] * 0.95);
+    const samp = (hh) => { const s = [-hh, -hh + 0.3 * r, -hh + r * 0.72]; const inner = hh - r; const n = Math.max(1, Math.ceil(inner * 2 / 25)); for (let k = 0; k <= n; k++) s.push(-inner + 2 * inner * k / n); s.push(hh - r * 0.72, hh - 0.3 * r, hh); return s.filter((v, i, a) => i === 0 || v > a[i - 1] + 1e-4); };
+    const S = [samp(h[0]), samp(h[1]), samp(h[2])];
+    const pos = [], nor = [], idx = [];
+    const faces = [[0, 1, 2, 1], [0, 1, 2, -1], [1, 2, 0, 1], [1, 2, 0, -1], [2, 0, 1, 1], [2, 0, 1, -1]];
+    for (const [a, b, c, sg] of faces) {
+      // oś c stała = sg*h[c], siatka po osiach a, b
+      const A = S[a], B = S[b], base = pos.length / 3;
+      for (let i = 0; i < A.length; i++) for (let j = 0; j < B.length; j++) {
+        const q = [0, 0, 0]; q[a] = A[i]; q[b] = B[j]; q[c] = sg * h[c];
+        const inner = [h[0] - r, h[1] - r, h[2] - r];
+        const cl = [Math.max(-inner[0], Math.min(inner[0], q[0])), Math.max(-inner[1], Math.min(inner[1], q[1])), Math.max(-inner[2], Math.min(inner[2], q[2]))];
+        let d = V.sub(q, cl); const L = V.len(d);
+        let n; if (L < 1e-5) { n = [0, 0, 0]; n[c] = sg; } else n = V.mul(d, 1 / L);
+        const p = r > 0 ? V.add(cl, V.mul(n, r)) : q;
+        pos.push(p[0], p[1], p[2]); nor.push(n[0], n[1], n[2]);
+      }
+      for (let i = 0; i < A.length - 1; i++) for (let j = 0; j < B.length - 1; j++) {
+        const v0 = base + i * B.length + j, v1 = v0 + 1, v2 = v0 + B.length, v3 = v2 + 1;
+        // orientacja: normalna sg wzdłuż osi c; (a,b,c) cykliczne -> a x b = c
+        if (sg > 0) idx.push(v0, v2, v1, v1, v2, v3); else idx.push(v0, v1, v2, v1, v3, v2);
+      }
+    }
+    return { pos, nor, idx };
+  }
+  // walec wzdłuż osi Y od -h/2 do h/2, opcjonalnie zaokrąglone krawędzie (bev)
+  function cyl(r, h, seg, caps, bev, r2) {
+    seg = seg || 20; bev = Math.min(bev || 0, r * 0.45, h * 0.45); const rb = r2 == null ? r : r2;
+    const pos = [], nor = [], idx = [];
+    const prof = []; // [y, rad, ny, nr]
+    const y0 = -h / 2, y1 = h / 2;
+    if (caps !== false) prof.push([y0, 0, -1, 0]);
+    if (bev > 0) { for (let k = 0; k <= 3; k++) { const a = k / 3 * Math.PI / 2; prof.push([y0 + bev - bev * Math.cos(a), rb - bev + bev * Math.sin(a), -Math.cos(a), Math.sin(a)]); } for (let k = 0; k <= 3; k++) { const a = k / 3 * Math.PI / 2; prof.push([y1 - bev + bev * Math.sin(a), r - bev + bev * Math.cos(a), Math.sin(a), Math.cos(a)]); } }
+    else { if (caps !== false) prof.push([y0, rb, -1, 0]); prof.push([y0, rb, 0, 1]); prof.push([y1, r, 0, 1]); if (caps !== false) prof.push([y1, r, 1, 0]); }
+    if (caps !== false) prof.push([y1, 0, 1, 0]);
+    for (let i = 0; i < prof.length; i++) for (let j = 0; j <= seg; j++) {
+      const a = j / seg * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a), [y, rr, ny, nr] = prof[i];
+      pos.push(rr * ca, y, rr * sa); const n = V.norm([nr * ca, ny, nr * sa]); nor.push(n[0], n[1], n[2]);
+    }
+    const W = seg + 1;
+    for (let i = 0; i < prof.length - 1; i++) for (let j = 0; j < seg; j++) {
+      const v0 = i * W + j, v1 = v0 + 1, v2 = v0 + W, v3 = v2 + 1;
+      if (Math.abs(prof[i][0] - prof[i + 1][0]) < 1e-6 && Math.abs(prof[i][1] - prof[i + 1][1]) < 1e-6) continue;
+      idx.push(v0, v1, v2, v1, v3, v2);
+    }
+    return { pos, nor, idx };
+  }
+  function sph(r, seg) {
+    seg = seg || 16; const pos = [], nor = [], idx = [], rows = Math.ceil(seg / 2);
+    for (let i = 0; i <= rows; i++) { const t = i / rows * Math.PI; for (let j = 0; j <= seg; j++) { const a = j / seg * Math.PI * 2; const n = [Math.sin(t) * Math.cos(a), -Math.cos(t), Math.sin(t) * Math.sin(a)]; pos.push(n[0] * r, n[1] * r, n[2] * r); nor.push(n[0], n[1], n[2]); } }
+    const W = seg + 1; for (let i = 0; i < rows; i++) for (let j = 0; j < seg; j++) { const v0 = i * W + j, v1 = v0 + 1, v2 = v0 + W, v3 = v2 + 1; idx.push(v0, v1, v2, v1, v3, v2); }
+    return { pos, nor, idx };
+  }
+  function torus(R, r, seg, seg2) {
+    seg = seg || 24; seg2 = seg2 || 10; const pos = [], nor = [], idx = [];
+    for (let i = 0; i <= seg; i++) { const a = i / seg * Math.PI * 2; for (let j = 0; j <= seg2; j++) { const b = j / seg2 * Math.PI * 2; const n = [Math.cos(b) * Math.cos(a), Math.sin(b), Math.cos(b) * Math.sin(a)]; pos.push((R + r * Math.cos(b)) * Math.cos(a), r * Math.sin(b), (R + r * Math.cos(b)) * Math.sin(a)); nor.push(n[0], n[1], n[2]); } }
+    const W = seg2 + 1; for (let i = 0; i < seg; i++) for (let j = 0; j < seg2; j++) { const v0 = i * W + j, v1 = v0 + 1, v2 = v0 + W, v3 = v2 + 1; idx.push(v0, v2, v1, v1, v2, v3); }
+    return { pos, nor, idx };
+  }
+  // transformacje
+  const T = (p, q) => M.qts(q || Q.id(), p, 1);
+  const yawQ = (deg) => Q.axis([0, 1, 0], deg || 0);
+  // walec między punktami a i b
+  function cylAB(g, a, b, r, col, seg, bev, caps) {
+    const d = V.sub(b, a), L = V.len(d); if (L < 1e-4) return;
+    const q = Q.between([0, 1, 0], d); g.push(...Object.values(cyl(r, L, seg || 14, caps, bev)), col, T(V.lerp(a, b, 0.5), q));
+  }
+  function boxAt(g, c, s, col, q, r) { const b = rbox(s[0], s[1], s[2], r == null ? 0.8 : r); g.push(b.pos, b.nor, b.idx, col, T(c, q)); }
+  function sphAt(g, c, r, col) { const s = sph(r, 28); g.push(s.pos, s.nor, s.idx, col, T(c)); }
+
+  // ---------- modele sprzętu (układ lokalny: środek na podłodze, przód = +Z) ----------
+  const MODELS = {};
+  // ławka płaska: długość wzdłuż Z
+  MODELS.bench = function (o) {
+    const g = new Geo(), L = o.len || 122, H = o.h || 45, W = o.w || 28;
+    boxAt(g, [0, H - 4.5, 0], [W, 9, L], C.pad, null, 3.2);
+    boxAt(g, [0, H - 11, 0], [7, 4, L - 24], C.frame, null, 0.8);
+    for (const z of [-(L / 2 - 16), L / 2 - 16]) {
+      boxAt(g, [0, (H - 11) / 2, z], [6, H - 11, 6], C.frame, null, 0.8);
+      boxAt(g, [0, 2.5, z], [44, 5, 7], C.frame, null, 1.2);
+      for (const x of [-20, 20]) boxAt(g, [x, 0.6, z], [6, 1.2, 8], C.rubber, null, 0.5);
+    }
+    return g;
+  };
+  // ławka skośna: siedzisko + oparcie pod kątem ang (stopnie od poziomu); oparcie wznosi się w stronę -Z
+  MODELS.incline = function (o) {
+    const g = new Geo(), ang = o.ang == null ? 35 : o.ang, H = o.h || 46, W = 28;
+    const hinge = [0, H - 4.5, -8];
+    boxAt(g, [0, H - 4.5, 10], [W, 9, 36], C.pad, Q.axis([1, 0, 0], -8), 3.2);
+    const L = o.len || 80, dir = [0, Math.sin(ang * Math.PI / 180), -Math.cos(ang * Math.PI / 180)]; // o.len: długość oparcia
+    const c = V.add(hinge, V.mul(dir, L / 2));
+    boxAt(g, V.add(c, V.mul([0, Math.cos(ang * Math.PI / 180), Math.sin(ang * Math.PI / 180)], 0)), [W, 9, L], C.pad, Q.axis([1, 0, 0], ang), 3.2);
+    boxAt(g, [0, 3, -10], [7, 6, 110], C.frame, null, 0.8);
+    boxAt(g, [0, (H - 9) / 2, 8], [6, H - 9, 6], C.frame, null, 0.8);
+    const top = V.add(hinge, V.mul(dir, L * 0.62));
+    cylAB(g, [0, 5, -58], V.add(top, [0, -6, 0]), 2.6, C.frame, 10);
+    for (const z of [-62, 40]) { boxAt(g, [0, 2.5, z], [44, 5, 7], C.frame, null, 1.2); for (const x of [-20, 20]) boxAt(g, [x, 0.6, z], [6, 1.2, 8], C.rubber, null, 0.5); }
+    return g;
+  };
+  // hantel z okrągłymi, gumowanymi głowicami wzdłuż osi X, środek w (0,0,0)
+  MODELS.dumbbell = function (o) {
+    const g = new Geo(), hw = o.head || 6.2, hl = o.hl || 8.5, grip = o.grip || 13.5;
+    cylAB(g, [-grip / 2 - 1.5, 0, 0], [grip / 2 + 1.5, 0, 0], 1.65, C.chrome, 24);
+    for (const s of [-1, 1]) {
+      cylAB(g, [s * (grip / 2), 0, 0], [s * (grip / 2 + 1.4), 0, 0], 2.7, C.chrome, 28, 0.5);
+      const a = [s * (grip / 2 + 1.4), 0, 0], b = [s * (grip / 2 + 1.4 + hl), 0, 0];
+      cylAB(g, a, b, hw, C.plate, 36, Math.min(1.8, hl * 0.22));
+      cylAB(g, V.add(b, [s * 0.2, 0, 0]), V.add(b, [s * 0.55, 0, 0]), hw * 0.5, C.chrome, 28, 0.15);
+    }
+    return g;
+  };
+  // sztanga / gryf wzdłuż X
+  MODELS.barbell = function (o) {
+    const g = new Geo(), L = o.len || 200, pr = o.plate || 22.5;
+    cylAB(g, [-L / 2, 0, 0], [L / 2, 0, 0], 1.4, C.chrome, 14);
+    for (const s of [-1, 1]) {
+      cylAB(g, [s * 64, 0, 0], [s * 66, 0, 0], 3.2, C.chrome, 16, 0.3);
+      cylAB(g, [s * 66, 0, 0], [s * (L / 2 - 2), 0, 0], 2.5, C.chrome, 16);
+      if (pr > 0) { cylAB(g, [s * 67, 0, 0], [s * 72, 0, 0], pr, C.plate, 28, 0.8); cylAB(g, [s * 72.2, 0, 0], [s * 74, 0, 0], pr * 0.62, C.plate, 24, 0.4); }
+    }
+    return g;
+  };
+  // drążek prosty (np. wyciąg) wzdłuż X
+  MODELS.latbar = function (o) {
+    const g = new Geo(), L = o.len || 118;
+    cylAB(g, [-L / 2 + 14, 0, 0], [L / 2 - 14, 0, 0], 1.6, C.chrome, 14);
+    for (const s of [-1, 1]) {
+      const a = [s * (L / 2 - 14), 0, 0], b = [s * L / 2, -6, 0];
+      cylAB(g, a, b, 1.6, C.chrome, 14); cylAB(g, V.lerp(a, b, 0.25), V.lerp(a, b, 0.95), 2.2, C.rubber, 14, 0.6);
+      sphAt(g, a, 1.6, C.chrome);
+    }
+    sphAt(g, [0, 1.6, 0], 2.2, C.steel);
+    return g;
+  };
+  MODELS.mat = function (o) { const g = new Geo(); boxAt(g, [0, 0.6, 0], [o.w || 62, 1.2, o.len || 180], o.col || C.mat, null, 0.55); return g; };
+  // wyciąg górny (stanowisko ściągania drążka); użytkownik siedzi w (0,0,0) twarzą do +Z
+  MODELS.latmachine = function (o) {
+    const g = new Geo();
+    // podstawa: dwie szyny boczne + poprzeczka z tyłu (stopy na podłodze między szynami)
+    for (const x of [-30, 30]) { boxAt(g, [x, 2.5, 20], [7, 5, 104], C.frame, null, 1.2); for (const z of [-28, 68]) boxAt(g, [x, 0.6, z], [8, 1.2, 8], C.rubber, null, 0.5); }
+    boxAt(g, [0, 2.5, -30], [67, 5, 7], C.frame, null, 1.2);
+    boxAt(g, [0, 2.5, 68], [67, 5, 7], C.frame, null, 1.2);
+    // kolumna z przodu, belka górna i bloczek
+    boxAt(g, [0, 118, 66], [14, 236, 12], C.frame, null, 1.2);
+    boxAt(g, [0, 234, 34], [10, 9, 76], C.frame, null, 1.2);
+    cylAB(g, [-3, 226, 2], [3, 226, 2], 5.5, C.steel, 24, 0.6); cylAB(g, [-4, 226, 2], [4, 226, 2], 1.4, C.chrome, 12);
+    boxAt(g, [0, 231, 2], [10, 6, 12], C.frame, null, 1);
+    // stos ciężarów za kolumną
+    for (const x of [-9, 9]) cylAB(g, [x, 5, 79], [x, 160, 79], 1.0, C.chrome, 10);
+    for (let k = 0; k < 12; k++) boxAt(g, [0, 8 + k * 4.2, 79], [26, 3.8, 9], C.plate, null, 0.6);
+    boxAt(g, [0, 162, 79], [30, 4, 12], C.frame, null, 1);
+    // siedzisko i wałki na uda
+    boxAt(g, [0, 25, -6], [8, 42, 8], C.frame, null, 0.8);
+    boxAt(g, [0, 47, -6], [38, 8, 40], C.pad, null, 3.2);
+    boxAt(g, [0, 44, 30], [7, 5, 64], C.frame, null, 0.8);
+    cylAB(g, [0, 46, 26], [0, 67, 16], 2.8, C.frame, 10);
+    for (const s of [-1, 1]) cylAB(g, [s * 3, 67, 16], [s * 25, 67, 16], 6.0, C.pad, 20, 2);
+    return g;
+  };
+  E3.GEAR = { Geo, C, MODELS, prim: { rbox, cyl, sph, torus }, cylAB, boxAt, sphAt, T, yawQ };
+})();
+
+;
+// ---- gear2.js ----
+// E3 — rozszerzona biblioteka sprzętu: wyciągi, maszyny, cardio, akcesoria (prymitywy z gear.js).
+(function () {
+  'use strict';
+  const { V, Q } = E3; const G = E3.GEAR; const { Geo, C, MODELS, cylAB, boxAt, sphAt, prim, T } = G;
+  const D = Math.PI / 180;
+  const box = (g, c, s, col, r, q) => boxAt(g, c, s, col || C.frame, q || null, r == null ? 0.8 : r);
+  const rx = (deg) => Q.axis([1, 0, 0], deg), ry = (deg) => Q.axis([0, 1, 0], deg), rz = (deg) => Q.axis([0, 0, 1], deg);
+  const tube = (g, a, b, r, col) => cylAB(g, a, b, r || 2.6, col || C.frame, 12);
+  const foot = (g, x, z) => box(g, [x, 0.6, z], [8, 1.2, 8], C.rubber, 0.5);
+  function wheel(g, c, axis, r, w, col) { const a = V.add(c, V.mul(axis, -(w || 2) / 2)), b = V.add(c, V.mul(axis, (w || 2) / 2)); cylAB(g, a, b, r, col || C.steel, 24, 0.5); cylAB(g, V.add(a, V.mul(axis, -0.6)), V.add(b, V.mul(axis, 0.6)), r * 0.25, C.chrome, 12); }
+  function stack(g, c, n, w) { // stos ciężarów (środek podstawy c)
+    w = w || 24; for (const x of [-w / 2 + 3, w / 2 - 3]) cylAB(g, V.add(c, [x, 2, 0]), V.add(c, [x, 150, 0]), 0.9, C.chrome, 10);
+    for (let k = 0; k < (n || 12); k++) box(g, V.add(c, [0, 6 + k * 4.2, 0]), [w, 3.8, 9], C.plate, 0.6);
+    box(g, V.add(c, [0, 152, 0]), [w + 4, 4, 12], C.frame, 1);
+  }
+  function padAt(g, c, s, q, col) { boxAt(g, c, s, col || C.pad, q || null, Math.min(3.2, s[1] * 0.4)); }
+  function addM(name, fn) { MODELS[name] = fn; }
+  function sub(g, other, at, q) { g.merge(other, T(at || [0, 0, 0], q)); }
+
+  // ---------- wyciąg pojedynczy: kolumna w (0,0,0), bloczek z przodu (+Z) na wysokości o.h ----------
+  addM('cable', function (o) {
+    const g = new Geo(), h = o.h == null ? 100 : o.h;
+    box(g, [0, 2, -6], [54, 4, 60], C.frame, 1.2); foot(g, -22, -30); foot(g, 22, -30); foot(g, -22, 20); foot(g, 22, 20);
+    box(g, [0, 117, 0], [16, 230, 16], C.frame, 1.2);
+    box(g, [0, 233, -8], [20, 6, 34], C.frame, 1.2);
+    for (const x of [-4.5, 4.5]) tube(g, [x, 8, 10], [x, 222, 10], 1.1, C.steel);
+    const y = Math.max(12, Math.min(215, h));
+    box(g, [0, y, 11.5], [13, 12, 6], C.frameL, 1);
+    wheel(g, [0, y, 15], [1, 0, 0], 4.2, 2.2);
+    stack(g, [0, 0, -22], 12, 22);
+    return g;
+  });
+  // bramownica: dwa wyciągi w x = ±w/2 zwrócone do środka; o.hl / o.hr wysokości bloczków
+  addM('crossover', function (o) {
+    const g = new Geo(), w = o.w || 210, hl = o.hl == null ? (o.h == null ? 100 : o.h) : o.hl, hr = o.hr == null ? (o.h == null ? 100 : o.h) : o.hr;
+    sub(g, MODELS.cable({ h: hl }), [w / 2, 0, 0], ry(-90));
+    sub(g, MODELS.cable({ h: hr }), [-w / 2, 0, 0], ry(90));
+    box(g, [0, 236, 0], [w + 16, 7, 9], C.frame, 1.2);
+    for (const x of [-34, 34]) { tube(g, [x, 236, 0], [x, 228, 12], 1.6, C.frame); cylAB(g, [x - 12, 228, 12], [x + 12, 228, 12], 1.5, C.chrome, 12); }
+    return g;
+  });
+  // ---------- suwnica Smitha: prowadnice w x = ±62, gryf jako rekwizyt w dłoniach ----------
+  addM('smith', function (o) {
+    const g = new Geo();
+    for (const x of [-70, 70]) { box(g, [x, 110, -28], [8, 220, 8]); box(g, [x, 110, 28], [8, 220, 8]); box(g, [x, 2.5, 0], [10, 5, 80], C.frame, 1.2); box(g, [x, 218, 0], [10, 6, 64]); foot(g, x, -36); foot(g, x, 36); }
+    box(g, [0, 222, -28], [148, 7, 7]); box(g, [0, 222, 28], [148, 7, 7]); box(g, [0, 3, -32], [148, 6, 7]);
+    for (const x of [-62, 62]) { tube(g, [x, 6, 0], [x, 216, 0], 1.3, C.chrome); box(g, [x, 216, 0], [6, 6, 10], C.frame); box(g, [x, 6, 0], [6, 6, 10], C.frame); }
+    for (const x of [-66, 66]) for (let k = 0; k < 7; k++) box(g, [x, 40 + k * 22, -6], [3, 2, 4], C.steel, 0.4);
+    return g;
+  });
+  // gryf Smitha (rekwizyt) — oś X, z hakami i talerzami
+  addM('smithbar', function (o) {
+    const g = new Geo(); cylAB(g, [-72, 0, 0], [72, 0, 0], 1.5, C.chrome, 14);
+    for (const s of [-1, 1]) { box(g, [s * 62, 0, 0], [7, 8, 9], C.frameL, 1); cylAB(g, [s * 66, 0, 0], [s * 69, 0, 0], 16, C.plate, 24, 0.6); cylAB(g, [s * 47, 0, 0], [s * 47.8, 0, 0], 2.6, C.chrome, 12); }
+    return g;
+  });
+  // ---------- stojak (rama) z hakami na o.hook i drążkiem u góry ----------
+  addM('rack', function (o) {
+    const g = new Geo(), hk = o.hook || 135, w = o.w || 112;
+    for (const x of [-w / 2, w / 2]) { box(g, [x, 115, 0], [7, 230, 7]); box(g, [x, 2.5, 0], [9, 5, 70], C.frame, 1.2); foot(g, x, -32); foot(g, x, 32); box(g, [x, hk, 5], [6, 4, 10], C.steel, 0.6); box(g, [x, hk + 4, 9], [6, 6, 2], C.steel, 0.4);
+      for (let k = 0; k < 18; k++) sphAt(g, [x, 30 + k * 10, 3.6], 0.8, C.wall); }
+    box(g, [0, 228, 0], [w + 8, 6, 7]); cylAB(g, [-w / 2, 222, 10], [w / 2, 222, 10], 1.6, C.chrome, 14);
+    for (const x of [-w / 2, w / 2]) tube(g, [x, 228, 0], [x, 222, 10], 1.4);
+    return g;
+  });
+  // drążek do podciągania: drążek wzdłuż X na wysokości o.h, w (0, h, 0)
+  addM('pullbar', function (o) {
+    const g = new Geo(), h = o.h || 228, w = o.w || 130;
+    for (const x of [-w / 2, w / 2]) { box(g, [x, (h + 12) / 2, -22], [8, h + 12, 8]); box(g, [x, 2.5, -10], [10, 5, 80], C.frame, 1.2); foot(g, x, -46); foot(g, x, 26); tube(g, [x, h, -22], [x, h, 0], 2.2); }
+    cylAB(g, [-w / 2 - 4, h, 0], [w / 2 + 4, h, 0], 1.6, C.chrome, 16);
+    for (const x of [-w / 2 + 6, w / 2 - 6]) cylAB(g, [x - 5, h, 0], [x + 5, h, 0], 2.1, C.rubber, 14, 0.5);
+    box(g, [0, h + 12, -22], [w + 8, 6, 8]);
+    return g;
+  });
+  // poręcze: dwa drążki wzdłuż Z w x = ±s/2 na wysokości o.h (środek drążków w z = 0)
+  addM('dipbars', function (o) {
+    const g = new Geo(), h = o.h || 118, s = o.s || 54, L = o.len || 60;
+    for (const x of [-s / 2, s / 2]) {
+      cylAB(g, [x, h, -L / 2], [x, h, L / 2], 2.2, C.chrome, 14); cylAB(g, [x, h, -L / 2 + 4], [x, h, L / 2 - 4], 2.5, C.rubber, 14, 0.6);
+      for (const z of [-L / 2, L / 2]) { tube(g, [x + Math.sign(x) * 3, 0, z * 1.3], [x, h, z], 2.4); foot(g, x + Math.sign(x) * 3, z * 1.3); }
+    }
+    box(g, [0, 4, -L / 2 * 1.3], [s + 10, 6, 6]); box(g, [0, 4, L / 2 * 1.3], [s + 10, 6, 6]);
+    return g;
+  });
+  // ---------- ławka skośna ujemna (głowa niżej): o.ang w dół ----------
+  addM('decline', function (o) {
+    const g = new Geo(), ang = o.ang == null ? 20 : o.ang;
+    const L = 120, c = [0, 46 - 4.5, 0];
+    padAt(g, c, [28, 9, L], rx(-ang));
+    box(g, [0, 3, 0], [7, 6, 120]); for (const z of [-46, 46]) { box(g, [0, 2.5, z], [44, 5, 7], C.frame, 1.2); foot(g, -20, z); foot(g, 20, z); }
+    box(g, [0, 22, -30], [6, 40, 6]); box(g, [0, 34, 34], [6, 62, 6]);
+    for (const s of [-1, 1]) cylAB(g, [s * 3, 64, 52], [s * 22, 64, 52], 5.5, C.pad, 18, 2);
+    return g;
+  });
+  // ---------- modlitewnik: siedzisko i pochyły pulpit na ramiona (pulpit przed użytkownikiem, +Z) ----------
+  addM('preacher', function (o) {
+    const g = new Geo(), ang = o.ang == null ? 45 : o.ang, sh = o.sh || 55;
+    padAt(g, [0, sh - 4, -8], [34, 8, 30]); box(g, [0, (sh - 8) / 2, -8], [6, sh - 8, 6]);
+    const pc = [0, o.py || 100, o.pz || 16];
+    padAt(g, pc, [46, 7, 34], rx(-ang));
+    tube(g, [0, 4, 12], [0, pc[1] - 10, pc[2] + 4], 3);
+    const cr = o.cradle || [92, 40]; // podpórka na gryf [y, z]
+    for (const s of [-1, 1]) cylAB(g, [s * 6, cr[0], cr[1]], [s * 24, cr[0], cr[1]], 1.4, C.steel, 10);
+    box(g, [0, 2.5, 6], [8, 5, 80], C.frame, 1.2); box(g, [0, 2.5, -24], [50, 5, 7], C.frame, 1.2); box(g, [0, 2.5, 40], [50, 5, 7], C.frame, 1.2);
+    return g;
+  });
+  // ---------- suwnica 45° (leg press): siedzisko w okolicy (0, 30, 0), szyny w górę do +Z pod kątem 45° ----------
+  addM('legpress', function (o) {
+    const g = new Geo(), ang = o.ang == null ? 45 : o.ang;
+    box(g, [0, 3, 40], [80, 6, 220], C.frame, 1.2);
+    for (const x of [-34, 34]) { foot(g, x, -60); foot(g, x, 140); }
+    padAt(g, [0, 30, -6], [44, 8, 46], rx(-12));           // siedzisko
+    padAt(g, [0, 56, -38], [44, 8, 62], rx(o.back == null ? -58 : o.back));          // oparcie (o.back: kąt obrotu; 32 = równolegle do pleców)
+    box(g, [0, 16, -14], [30, 26, 40]);
+    const d = [0, Math.sin(ang * D), Math.cos(ang * D)];
+    for (const x of [-26, 26]) { const a = [x, 20, 24], b = V.add(a, V.mul(d, 190)); tube(g, a, b, 2.4, C.steel); tube(g, [x, 4, b[2]], b, 3); }
+    for (const s of [-1, 1]) { cylAB(g, [s * 26, 44, -6], [s * 26, 44, 8], 1.6, C.frameL, 10); cylAB(g, [s * 30, 44, 4], [s * 30, 44, 14], 2.2, C.rubber, 12, 0.5); }
+    return g;
+  });
+  // platforma suwnicy (rekwizyt, podąża za stopami po szynie)
+  addM('lpplate', function (o) {
+    const g = new Geo(), dy = o.dy || 0; box(g, [0, dy, -3], [76, 70, 5], C.frameL, 1.5); box(g, [0, dy, -0.2], [70, 64, 1], C.rubber, 0.4); // o.dy: przesunięcie płyty względem sań
+    for (const x of [-26, 26]) { box(g, [x, -8, -10], [8, 30, 10], C.frame); cylAB(g, [x, -20, -12], [x, -20, -24], 16, C.plate, 24, 0.6); }
+    return g;
+  });
+  // ---------- maszyna hack: platforma pochyła, szyny do tyłu (-Z) pod kątem ----------
+  addM('hack', function (o) {
+    const g = new Geo(), ang = o.ang == null ? 45 : o.ang;
+    box(g, [0, 3, -30], [90, 6, 180], C.frame, 1.2); for (const x of [-40, 40]) { foot(g, x, -115); foot(g, x, 55); }
+    padAt(g, [0, 12, 22], [64, 6, 46], rx(-20), C.frameL);  // platforma stóp
+    const d = [0, Math.sin(ang * D), -Math.cos(ang * D)];
+    for (const x of [-24, 24]) { const a = [x, 8, 8], b = V.add(a, V.mul(d, 200)); tube(g, a, b, 2.6, C.steel); tube(g, [x, 4, b[2]], b, 3.2); }
+    return g;
+  });
+  // sanie hack (rekwizyt podążający za klatką): oparcie + poduszki na barki; oparcie skierowane do +Z
+  addM('hacksled', function (o) {
+    const g = new Geo(); padAt(g, [0, -18, -10], [40, 70, 8]);
+    for (const s of [-1, 1]) { padAt(g, [s * 14, 18, 2], [12, 8, 20]); cylAB(g, [s * 24, 6, 0], [s * 24, 30, 0], 1.6, C.chrome, 10); }
+    box(g, [0, -18, -16], [50, 60, 4], C.frame);
+    return g;
+  });
+  // ---------- maszyny z siedziskiem: siedzisko w (0, sh, 0), oparcie z tyłu (-Z) ----------
+  // o: sh wys. siedziska, back kąt oparcia od pionu (+ odchylone), bz pozycja oparcia, chest (podparcie klatki z przodu: [y, z, kąt]), tower 'back'|'L'|'R'|'front'|'none'
+  addM('mseat', function (o) {
+    const g = new Geo(), sh = o.sh || 48, back = o.back == null ? 8 : o.back, bz = o.bz == null ? -24 : o.bz;
+    padAt(g, [0, sh - 4, o.sz || -4], [40, 8, o.sd || 40], o.sp ? rx(o.sp) : null);
+    box(g, [0, (sh - 8) / 2, o.sz || -4], [7, sh - 8, 7]);
+    box(g, [0, 3, -10], [60, 6, 70], C.frame, 1.2); for (const x of [-26, 26]) { foot(g, x, -42); foot(g, x, 22); }
+    if (back !== null && o.noback !== true) {
+      const bh = o.bh || 62, bq = rx(-back), c = V.add([0, sh + 4, bz], Q.rot(bq, [0, bh / 2, 0]));
+      padAt(g, c, [38, bh, 8], bq); tube(g, [0, 8, bz - 6], V.add(c, Q.rot(bq, [0, -bh / 4, -5])), 3);
+    }
+    if (o.chest) { const [cy, cz, ca] = o.chest; padAt(g, [0, cy, cz], [30, 34, 8], rx(ca || 0)); tube(g, [0, 8, cz + 14], [0, cy - 8, cz + 6], 3); box(g, [0, 3, cz + 10], [8, 6, 40], C.frame, 1.2); }
+    if (o.knee) { const [ky, kz] = o.knee; for (const s of [-1, 1]) cylAB(g, [s * 4, ky, kz], [s * 24, ky, kz], 5.5, C.pad, 18, 2); tube(g, [0, sh - 6, kz - 4], [0, ky, kz], 2.4); }
+    if (o.armpad) { const [ay, az, aa] = o.armpad; padAt(g, [0, ay, az], [50, 7, 30], rx(-(aa || 40))); tube(g, [0, sh - 8, az - 6], [0, ay - 6, az], 3); }
+    const tw = o.tower || 'back';
+    if (tw !== 'none') {
+      const tp = tw === 'back' ? [0, 0, bz - 46] : tw === 'front' ? [0, 0, 70] : tw === 'L' ? [62, 0, -10] : [-62, 0, -10];
+      box(g, V.add(tp, [0, 110, 0]), [36, 220, 16], C.frame, 1.4); box(g, V.add(tp, [0, 2.5, 0]), [50, 5, 30], C.frame, 1.2);
+      stack(g, V.add(tp, [0, 0, tw === 'back' ? -14 : tw === 'front' ? 14 : 0]), 12, 22);
+      if (o.top) { box(g, [0, o.top[0], (o.top[1] + tp[2]) / 2], [10, 9, Math.abs(o.top[1] - tp[2]) + 10]); }
+    }
+    return g;
+  });
+  // dźwignia maszyny z uchwytem (rekwizyt na dłoni): pręt + uchwyt
+  addM('mhandle', function (o) {
+    const g = new Geo(); cylAB(g, [-6.5, 0, 0], [6.5, 0, 0], 1.9, C.rubber, 14, 0.6); cylAB(g, [-8, 0, 0], [8, 0, 0], 1.2, C.chrome, 10); return g;
+  });
+  // poduszka wałka (rekwizyt): walec wzdłuż X
+  addM('roll', function (o) { const g = new Geo(), L = o.len || 34, r = o.r || 6; cylAB(g, [-L / 2, 0, 0], [L / 2, 0, 0], r, C.pad, 20, 2); cylAB(g, [-L / 2 - 2, 0, 0], [L / 2 + 2, 0, 0], 1.4, C.chrome, 10); return g; });
+  // płaska poduszka (rekwizyt): prostopadłościan
+  addM('padblock', function (o) { const g = new Geo(); padAt(g, [0, 0, 0], o.s || [30, 8, 30]); return g; });
+  // ---------- ławki do maszyn nóg ----------
+  // prostowanie nóg: siedzisko (0, sh, 0), oparcie z tyłu, oś dźwigni w x = 26 na wysokości kolan
+  addM('legext', function (o) {
+    const g = new Geo(), sh = o.sh || 50;
+    padAt(g, [0, sh - 4, -2], [40, 8, 42]); padAt(g, [0, sh + 34, -26], [40, 64, 8], rx(-8));
+    box(g, [0, 3, -6], [60, 6, 76], C.frame, 1.2); box(g, [0, (sh - 8) / 2, -6], [10, sh - 8, 10]); tube(g, [0, 8, -34], [0, sh + 30, -30], 3);
+    box(g, [30, sh + 2, 20], [8, 16, 12]); tube(g, [30, 6, 10], [30, sh - 4, 20], 3); for (const x of [-26, 26]) { foot(g, x, -42); foot(g, x, 30); }
+    for (const s of [-1, 1]) box(g, [s * 23, sh + 10, -6], [4, 3, 26], C.rubber, 0.8);
+    box(g, [-48, 110, -20], [30, 220, 16], C.frame, 1.4); stack(g, [-48, 0, -34], 12, 20);
+    return g;
+  });
+  // uginanie nóg leżąc: ławka z podwyższeniem pod biodra, głowa w stronę +Z
+  addM('legcurl', function (o) {
+    const g = new Geo();
+    padAt(g, [0, 66, 28], [36, 8, 60], rx(-6)); padAt(g, [0, 72, -12], [36, 8, 34], rx(18));
+    box(g, [0, 3, 0], [56, 6, 120], C.frame, 1.2); box(g, [0, 34, 20], [8, 60, 8]); box(g, [0, 34, -24], [8, 60, 8]);
+    for (const s of [-1, 1]) cylAB(g, [s * 10, 70, 62], [s * 22, 72, 58], 2, C.rubber, 10);
+    box(g, [26, 68, -40], [8, 12, 12]); tube(g, [26, 6, -40], [26, 62, -40], 3); for (const x of [-24, 24]) { foot(g, x, -55); foot(g, x, 55); }
+    box(g, [-46, 110, 10], [30, 220, 16], C.frame, 1.4); stack(g, [-46, 0, -4], 12, 20);
+    return g;
+  });
+  // uginanie nóg siedząc: siedzisko (0, sh, 0), oparcie odchylone, wałek nad udami
+  addM('legcurl_s', function (o) {
+    const g = new Geo(), sh = o.sh || 50;
+    padAt(g, [0, sh - 4, -2], [40, 8, 44]); padAt(g, [0, sh + 30, -30], [40, 60, 8], rx(-16));
+    box(g, [0, 3, -6], [60, 6, 80], C.frame, 1.2); box(g, [0, (sh - 8) / 2, -6], [10, sh - 8, 10]);
+    box(g, [30, sh + 4, 22], [8, 14, 12]); tube(g, [30, 6, 10], [30, sh, 22], 3); for (const x of [-26, 26]) { foot(g, x, -44); foot(g, x, 30); }
+    tube(g, [30, sh + 30, 4], [30, sh + 4, 22], 2.4); box(g, [-48, 110, -20], [30, 220, 16], C.frame, 1.4); stack(g, [-48, 0, -34], 12, 20);
+    return g;
+  });
+  // wspięcia siedząc: siedzisko (0, sh, 0), platforma pod przodostopie z przodu
+  addM('calfseat', function (o) {
+    const g = new Geo(), sh = o.sh || 46;
+    padAt(g, [0, sh - 4, -6], [36, 8, 36]); box(g, [0, (sh - 8) / 2, -6], [8, sh - 8, 8]);
+    box(g, [0, 8, 36], [44, 10, 22], C.frameL, 1.2); box(g, [0, 3, 14], [56, 6, 90], C.frame, 1.2); for (const x of [-24, 24]) { foot(g, x, -26); foot(g, x, 54); }
+    if (!o.nopad) { tube(g, [0, 6, 48], [0, sh + 10, 44], 3); box(g, [0, sh + 12, 40], [8, 8, 10]); }
+    return g;
+  });
+  // odwodzenie nóg: siedzisko (0, sh, 0), oparcie odchylone
+  addM('abductor', function (o) {
+    const g = new Geo(), sh = o.sh || 48;
+    padAt(g, [0, sh - 4, 0], [42, 8, 40]); padAt(g, [0, sh + 28, -28], [40, 62, 8], rx(-25));
+    box(g, [0, 3, 0], [70, 6, 90], C.frame, 1.2); box(g, [0, (sh - 8) / 2, 0], [12, sh - 8, 12]); for (const x of [-30, 30]) { foot(g, x, -40); foot(g, x, 40); }
+    for (const s of [-1, 1]) { box(g, [s * 6, sh - 2, 30], [6, 6, 22], C.frame); padAt(g, [s * 12, sh - 12, 40], [6, 14, 14], null, C.rubber); }
+    box(g, [0, 60, -62], [36, 120, 16], C.frame, 1.4); stack(g, [0, 0, -76], 10, 22);
+    return g;
+  });
+  // ---------- T-sztanga z podparciem klatki: podparcie pochyłe, platforma stóp ----------
+  addM('tbar', function (o) {
+    const g = new Geo();
+    box(g, [0, 3, 0], [70, 6, 140], C.frame, 1.2); for (const x of [-30, 30]) { foot(g, x, -65); foot(g, x, 65); }
+    padAt(g, [0, 18, -46], [56, 6, 36], rx(-12), C.frameL);
+    padAt(g, [0, 112, -5], [32, 46, 9], rx(50)); tube(g, [0, 6, -14], [0, 98, -12], 3.2);
+    tube(g, [0, 6, 60], [0, 56, 26], 2.6);
+    return g;
+  });
+  // ---------- landmine: tuleja przy podłodze w (0, 4, 0), gryf jako dźwignia ----------
+  addM('landmine', function (o) { const g = new Geo(); box(g, [0, 1.5, 0], [30, 3, 30], C.frame, 1); cylAB(g, [0, 3, 0], [0, 10, 0], 3, C.steel, 14); sphAt(g, [0, 10, 0], 4, C.frameL); return g; });
+  // ---------- cardio ----------
+  addM('treadmill', function (o) {
+    const g = new Geo(); box(g, [0, 9, 0], [80, 14, 190], C.frame, 2); box(g, [0, 16.5, 0], [54, 1.6, 150], C.rubber, 0.6);
+    for (const x of [-35, 35]) tube(g, [x, 14, 86], [x * 0.85, 128, 70], 2.6);
+    box(g, [0, 132, 74], [74, 18, 14], C.frame, 3); box(g, [0, 136, 70], [46, 12, 2], [0.1, 0.25, 0.35, 0.66], 1);
+    for (const x of [-34, 34]) tube(g, [x, 122, 70], [x, 104, 34], 1.6, C.chrome);
+    return g;
+  });
+  addM('bike', function (o) { // rower stacjonarny: siodełko (0, 96, -12), kierownica z przodu
+    const g = new Geo(); box(g, [0, 3, 10], [56, 6, 110], C.frame, 1.2); for (const x of [-24, 24]) { foot(g, x, -40); foot(g, x, 60); }
+    tube(g, [0, 6, -18], [0, 88, -12], 3); padAt(g, [0, 94, -12], [16, 6, 26]);
+    cylAB(g, [-5, 40, 18], [5, 40, 18], 22, C.frameL, 28, 2); tube(g, [0, 6, 50], [0, 102, 40], 3);
+    cylAB(g, [-24, 108, 38], [24, 108, 38], 1.6, C.rubber, 12); tube(g, [0, 102, 40], [0, 108, 38], 2);
+    tube(g, [0, 40, 18], [0, 34, -2], 2.6); box(g, [0, 128, 46], [20, 14, 6], C.frame, 2);
+    return g;
+  });
+  addM('recumbent', function (o) { // rower poziomy: siedzisko (0, 52, -20) z oparciem, pedały z przodu
+    const g = new Geo(); box(g, [0, 3, 10], [56, 6, 150], C.frame, 1.2); for (const x of [-24, 24]) { foot(g, x, -60); foot(g, x, 80); }
+    padAt(g, [0, 50, -20], [44, 8, 40]); padAt(g, [0, 82, -48], [44, 60, 8], rx(-22)); tube(g, [0, 6, -20], [0, 44, -20], 4);
+    box(g, [0, 46, 60], [24, 50, 36], C.frameL, 6); box(g, [0, 96, 66], [28, 14, 8], C.frame, 2); tube(g, [0, 70, 62], [0, 92, 66], 2.4);
+    for (const s of [-1, 1]) tube(g, [s * 24, 50, -14], [s * 26, 44, 4], 1.6, C.rubber);
+    return g;
+  });
+  addM('rower', function (o) { // ergometr wioślarski: szyna wzdłuż Z, koło zamachowe z przodu (+Z)
+    const g = new Geo(); box(g, [0, 26, -20], [12, 6, 200], C.frame, 1.5); tube(g, [0, 26, -118], [0, 3, -118], 3); box(g, [0, 3, -118], [50, 6, 8], C.frame, 1.2);
+    box(g, [0, 40, 98], [26, 54, 40], C.frameL, 8); cylAB(g, [-11, 40, 98], [11, 40, 98], 22, C.frame, 28, 3);
+    tube(g, [0, 26, 80], [0, 3, 110], 3); box(g, [0, 3, 110], [56, 6, 8], C.frame, 1.2);
+    for (const s of [-1, 1]) boxAt(g, [s * 12, 32, 56], [14, 3, 30], C.frameL, rx(-40), 1); // podnóżki pochylone 40°
+    tube(g, [0, 60, 90], [0, 92, 76], 2); box(g, [0, 96, 74], [18, 12, 4], C.frame, 1.5);
+    return g;
+  });
+  addM('skierg', function (o) { // SkiErg: maszt przed użytkownikiem, bloczki u góry
+    const g = new Geo(); box(g, [0, 2.5, 6], [90, 5, 70], C.frame, 1.2); box(g, [0, 110, 0], [16, 220, 12], C.frame, 2);
+    box(g, [0, 205, 4], [40, 20, 22], C.frameL, 4); for (const x of [-14, 14]) wheel(g, [x, 196, 16], [0, 0, 1], 3, 2);
+    box(g, [0, 150, 8], [18, 12, 3], [0.1, 0.25, 0.35, 0.66], 1);
+    return g;
+  });
+  addM('armerg', function (o) { // ergometr ręczny: kolumna z korbą na wysokości o.h
+    const g = new Geo(), h = o.h || 110; box(g, [0, 3, 0], [56, 6, 60], C.frame, 1.2); tube(g, [0, 6, 0], [0, h - 6, -6], 4);
+    box(g, [0, h, -8], [22, 24, 26], C.frameL, 6); cylAB(g, [-12, h, -2], [12, h, -2], 2.2, C.steel, 12);
+    return g;
+  });
+  addM('versa', function (o) { // VersaClimber: pionowy maszt (z = 0), użytkownik przodem do masztu (od +Z)
+    const g = new Geo(); box(g, [0, 3, 20], [70, 6, 90], C.frame, 1.2); box(g, [0, 120, 0], [14, 240, 10], C.frame, 2);
+    for (const s of [-1, 1]) tube(g, [s * 9, 10, 4], [s * 9, 230, 4], 1.2, C.steel);
+    tube(g, [0, 6, 60], [0, 120, 4], 2.6); box(g, [0, 140, 4], [20, 12, 4], [0.1, 0.25, 0.35, 0.66], 1);
+    return g;
+  });
+  addM('elliptical', function (o) { // orbitrek: koło z tyłu, kolumna z przodu
+    const g = new Geo(); box(g, [0, 3, 0], [60, 6, 170], C.frame, 1.2); cylAB(g, [-10, 30, -70], [10, 30, -70], 24, C.frameL, 28, 3);
+    tube(g, [0, 6, 70], [0, 120, 56], 3.4); box(g, [0, 126, 58], [26, 14, 8], C.frame, 2); for (const x of [-24, 24]) { foot(g, x, -80); foot(g, x, 80); }
+    return g;
+  });
+  addM('stepper', function (o) { // stepper z pedałami: poręcze po bokach
+    const g = new Geo(); box(g, [0, 3, 0], [70, 6, 90], C.frame, 1.2); box(g, [0, 60, 36], [26, 110, 14], C.frame, 2);
+    for (const s of [-1, 1]) { tube(g, [s * 30, 6, 40], [s * 30, 106, 30], 2.4); tube(g, [s * 30, 106, 30], [s * 30, 106, -10], 2, C.rubber); }
+    return g;
+  });
+  addM('stairmill', function (o) { // schody ruchome: stopnie wznoszą się w stronę konsoli (+Z); użytkownik stoi na stopniach 1–2 (y 27 i 46, z -55 i -32)
+    const g = new Geo(); box(g, [0, 3, -20], [86, 6, 150], C.frame, 1.2);
+    for (let k = 0; k < 6; k++) box(g, [0, 8 + k * 19, -78 + k * 23], [62, 3, 24], C.frameL, 1);
+    box(g, [0, 60, 50], [74, 120, 12], C.frame, 2); box(g, [0, 138, 56], [62, 34, 10], C.frame, 3); box(g, [0, 142, 50], [44, 18, 2], [0.1, 0.25, 0.35, 0.66], 1);
+    for (const s of [-1, 1]) { box(g, [s * 40, 30, -20], [6, 60, 136], C.frame, 2); tube(g, [s * 34, 60, 40], [s * 34, 128, 40], 2, C.frame); tube(g, [s * 34, 128, 40], [s * 34, 128, -62], 2, C.rubber); tube(g, [s * 34, 128, -62], [s * 38, 96, -70], 2, C.frame); }
+    return g;
+  });
+  addM('airbike', function (o) { // rower powietrzny: siodełko (0, 96, -16), wentylator z przodu
+    const g = new Geo(); box(g, [0, 3, 10], [56, 6, 120], C.frame, 1.2); tube(g, [0, 6, -22], [0, 88, -16], 3); padAt(g, [0, 94, -16], [18, 6, 26]);
+    cylAB(g, [-10, 56, 46], [10, 56, 46], 30, C.frameL, 32, 4); for (let k = 0; k < 8; k++) { const a = k * 45 * D; tube(g, [0, 56, 46], [0, 56 + Math.sin(a) * 28, 46 + Math.cos(a) * 28], 0.8, C.steel); }
+    tube(g, [0, 40, 22], [0, 34, 0], 2.6); for (const x of [-24, 24]) { foot(g, x, -40); foot(g, x, 70); }
+    return g;
+  });
+  // ---------- drobne akcesoria i otoczenie ----------
+  addM('box', function (o) { const g = new Geo(), s = o.s || [50, o.h || 30, 40]; box(g, [0, s[1] / 2, 0], s, o.col || C.wood, 1.2); return g; });
+  addM('step', function (o) { const g = new Geo(), h = o.h || 15; box(g, [0, h / 2, 0], [o.w || 80, h, o.d || 32], C.frameL, 1.5); box(g, [0, h - 0.6, 0], [(o.w || 80) - 4, 1.2, (o.d || 32) - 4], C.rubber, 0.4); return g; });
+  addM('chair', function (o) { // krzesło: siedzisko (0, 46, 0), oparcie z tyłu (-Z)
+    const g = new Geo(), sh = o.sh || 46; box(g, [0, sh - 2, 0], [44, 4, 42], C.wood, 1); box(g, [0, sh + 22, -20], [42, 34, 3], C.wood, 1);
+    for (const x of [-19, 19]) for (const z of [-18, 18]) tube(g, [x, 0, z], [x, sh - 4, z], 1.4, C.frame);
+    for (const x of [-19, 19]) tube(g, [x, sh, -19], [x, sh + 38, -21], 1.4, C.frame);
+    return g;
+  });
+  addM('wall', function (o) { const g = new Geo(), w = o.w || 220, h = o.h || 240; box(g, [0, h / 2, -2], [w, h, 4], C.wall, 0.4); return g; }); // ściana w płaszczyźnie z = 0, przód +Z
+  addM('door', function (o) { const g = new Geo(), w = o.w || 86; for (const x of [-w / 2 - 4, w / 2 + 4]) box(g, [x, 106, 0], [8, 212, 14], C.white, 0.8); box(g, [0, 216, 0], [w + 16, 8, 14], C.white, 0.8); for (const x of [-w / 2 - 60, w / 2 + 60]) box(g, [x, 110, 0], [104, 220, 10], C.wall, 0.4); return g; });
+  addM('corner', function (o) { const g = new Geo(); box(g, [-62, 110, 0], [4, 220, 124], C.wall, 0.4); box(g, [62, 110, 0], [4, 220, 124], C.wall, 0.4); return g; }); // dwie ściany w x = ±62
+  addM('post', function (o) { const g = new Geo(), h = o.h || 220; box(g, [0, h / 2, 0], [8, h, 8], C.frame, 1); box(g, [0, 2.5, 0], [30, 5, 30], C.frame, 1.2); return g; });
+  addM('swissball', function (o) { const g = new Geo(); sphAt(g, [0, o.r || 32, 0], o.r || 32, C.ball); return g; });
+  addM('ballp', function (o) { const g = new Geo(); sphAt(g, [0, 0, 0], o.r || 32, o.col || C.ball); return g; }); // piłka jako rekwizyt (środek w 0)
+  addM('roller', function (o) { const g = new Geo(), L = o.len || 46, r = o.r || 7.5; cylAB(g, [-L / 2, 0, 0], [L / 2, 0, 0], r, o.col || [0.2, 0.34, 0.55, 0.33], 24, 1.5); return g; }); // oś X, środek w 0
+  addM('medball', function (o) { const g = new Geo(); sphAt(g, [0, 0, 0], o.r || 11, [0.55, 0.25, 0.2, 0.33]); return g; });
+  addM('smallball', function (o) { const g = new Geo(); sphAt(g, [0, 0, 0], o.r || 3.2, o.col || [0.85, 0.75, 0.2, 0.33]); return g; });
+  addM('bag', function (o) { const g = new Geo(); cylAB(g, [0, 60, 0], [0, 165, 0], 17, [0.5, 0.16, 0.14, 0.33], 24, 4); tube(g, [0, 165, 0], [0, 235, 0], 0.6, C.steel); box(g, [0, 238, -20], [10, 6, 50]); return g; });
+  addM('sled', function (o) { const g = new Geo(); box(g, [0, 4, 0], [56, 6, 90], C.frame, 1.5); for (const x of [-22, 22]) { tube(g, [x, 6, -30], [x, 96, -40], 2.4); cylAB(g, [x, 30, 20], [x, 48, 20], 3, C.chrome, 10); } box(g, [0, 14, 16], [44, 12, 30], C.plate, 1); return g; });
+  addM('ropes', function (o) { const g = new Geo(); box(g, [0, 1, 0], [20, 2, 20], C.frame, 0.6); cylAB(g, [0, 2, 0], [0, 14, 0], 4, C.steel, 14); return g; }); // kotwica lin bojowych
+  addM('anchor', function (o) { const g = new Geo(); box(g, [0, o.h || 200, -2], [10, 10, 6], C.frame, 1); sphAt(g, [0, (o.h || 200) - 6, 2], 1.6, C.steel); return g; }); // punkt zaczepienia TRX/gumy
+  addM('pillow', function (o) { const g = new Geo(), s = o.s || [44, 9, 30]; boxAt(g, [0, s[1] / 2, 0], s, [0.82, 0.83, 0.86, 0.33], null, Math.min(4, s[1] * 0.45)); return g; });
+  addM('towelroll', function (o) { const g = new Geo(); cylAB(g, [-o.len / 2 || -22, 0, 0], [o.len / 2 || 22, 0, 0], o.r || 5, [0.82, 0.86, 0.9, 0.33], 18, 2); return g; });
+  addM('stick', function (o) { const g = new Geo(), L = o.len || 120; cylAB(g, [-L / 2, 0, 0], [L / 2, 0, 0], 1.3, C.wood, 12); return g; }); // kij wzdłuż X
+  addM('ezbar', function (o) {
+    const g = new Geo(), L = o.len || 120, k = [[-60, 0], [-34, 0], [-26, 2.4], [-18, 0], [-10, 2.4], [10, 2.4], [18, 0], [26, 2.4], [34, 0], [60, 0]];
+    for (let i = 0; i < k.length - 1; i++) cylAB(g, [k[i][0], 0, k[i][1]], [k[i + 1][0], 0, k[i + 1][1]], 1.4, C.chrome, 12);
+    for (const s of [-1, 1]) { cylAB(g, [s * 40, 0, 0], [s * 42, 0, 0], 3, C.chrome, 14); cylAB(g, [s * 43, 0, 0], [s * 47, 0, 0], o.plate || 16, C.plate, 24, 0.6); }
+    return g;
+  });
+  addM('abwheel', function (o) { const g = new Geo(); cylAB(g, [-4, 0, 0], [4, 0, 0], 9, C.rubber, 24, 1.5); cylAB(g, [-15, 0, 0], [15, 0, 0], 1.3, C.chrome, 12); for (const s of [-1, 1]) cylAB(g, [s * 6, 0, 0], [s * 15, 0, 0], 1.8, C.rubber, 12, 0.5); return g; });
+  addM('kb', function (o) { const g = new Geo(), s = o.s || 1; sphAt(g, [0, -11 * s, 0], 8.5 * s, C.plate); cylAB(g, [-5 * s, -4 * s, 0], [-5 * s, 2, 0], 1.5, C.plate, 10); cylAB(g, [5 * s, -4 * s, 0], [5 * s, 2, 0], 1.5, C.plate, 10); cylAB(g, [-5.5 * s, 2, 0], [5.5 * s, 2, 0], 1.6, C.plate, 12, 0.6); return g; }); // uchwyt w (0,0,0) wzdłuż X
+  addM('kbdown', function (o) { const g = new Geo(); sphAt(g, [0, 11, 0], 8.5, C.plate); cylAB(g, [-5, 4, 0], [-5, -2, 0], 1.5, C.plate, 10); cylAB(g, [5, 4, 0], [5, -2, 0], 1.5, C.plate, 10); cylAB(g, [-5.5, -2, 0], [5.5, -2, 0], 1.6, C.plate, 12, 0.6); return g; }); // kettlebell dnem do góry
+  addM('slider', function (o) { const g = new Geo(); cylAB(g, [0, 0, 0], [0, 1.2, 0], 9, [0.2, 0.2, 0.22, 0.66], 20, 0.4); return g; });
+  addM('balloon', function (o) { const g = new Geo(); sphAt(g, [0, 0, 0], 9, [0.85, 0.3, 0.3, 0.66]); cylAB(g, [0, -9, 0], [0, -12, 0], 1.5, [0.85, 0.3, 0.3, 0.66], 10); return g; });
+  addM('rope2', function (o) { const g = new Geo(); for (const s of [-1, 1]) { cylAB(g, [s * 3, 0, 0], [s * 3, 0, -14], 1.8, C.cable, 10, 0.6); cylAB(g, [s * 3, 0, 1], [s * 3, 0, -2], 2.4, C.rubber, 12); } return g; });
+  addM('dh', function (o) { const g = new Geo(); cylAB(g, [-5.5, 0, 0], [5.5, 0, 0], 1.8, C.rubber, 14, 0.5); const t = prim.torus(7.2, 0.7, 24, 8); g.push(t.pos, t.nor, t.idx, C.chrome, E3.M.qts(Q.id(), [0, 0, o && o.back ? -4.2 : 4.2], [1, 1, 1.05])); return g; }); // o.back: pętla od strony nadgarstka (wypychanie linki)
+  addM('handle1', function (o) { const g = new Geo(); cylAB(g, [-6, 0, 0], [6, 0, 0], 1.8, C.rubber, 14, 0.5); return g; });
+  addM('platefat', function (o) { const g = new Geo(), r = o.r || 17; cylAB(g, [0, 0, -1.7], [0, 0, 1.7], r, C.plate, 28, 0.6); cylAB(g, [0, 0, -1.9], [0, 0, 1.9], 3, C.chrome, 14); return g; }); // talerz w płaszczyźnie XY
+  addM('db', function (o) { return MODELS.dumbbell({ head: (o.s || 1) * 6.2, hl: (o.s || 1) * 8.5, grip: 13.5 }); });
+  addM('gloves', function (o) { const g = new Geo(); sphAt(g, [0, 0, 0], 6.2, [0.7, 0.15, 0.12, 0.33]); return g; });
+  addM('trxhandle', function (o) { const g = new Geo(); cylAB(g, [-6, 0, 0], [6, 0, 0], 1.7, C.rubber, 14, 0.5); return g; });
+  addM('jrope', function (o) { const g = new Geo(); cylAB(g, [0, -5, 0], [0, 6, 0], 1.6, C.rubber, 10, 0.5); return g; });
+})();
+
+;
+// ---- gl.js ----
+// E3 — renderer WebGL2: postać skórowana, sprzęt, podłoga, cienie, tonemapping.
+(function () {
+  'use strict';
+  const { V, Q, M } = E3;
+  const lin = (h) => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => Math.pow(c / 255, 2.2)); };
+  const COMMON = `
+precision highp float;
+precision highp sampler2DShadow;
+uniform vec3 uEye; uniform sampler2DShadow uSM; uniform mat4 uLVP; uniform float uSMt; uniform vec3 uL1; uniform vec2 uRes; uniform float uExp; uniform vec3 uBgT; uniform vec3 uBgB;
+const vec2 PD[12] = vec2[12](vec2(-0.326,-0.406),vec2(-0.840,-0.074),vec2(-0.696,0.457),vec2(-0.203,0.621),vec2(0.962,-0.195),vec2(0.473,-0.480),vec2(0.519,0.767),vec2(0.185,-0.893),vec2(0.507,0.064),vec2(0.896,0.412),vec2(-0.322,-0.933),vec2(-0.792,-0.598));
+float shadowAt(vec3 W, vec3 N, float soft) {
+  float nl = dot(N, uL1);
+  vec4 l = uLVP * vec4(W + N * (0.5 + 1.5 * (1.0 - abs(nl))), 1.0);
+  vec3 c = l.xyz / l.w * 0.5 + 0.5;
+  if (c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0) return 1.0;
+  float s = 0.0;
+  float an = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  mat2 rot = mat2(cos(an), sin(an), -sin(an), cos(an));
+  for (int i = 0; i < 12; i++) s += texture(uSM, vec3(c.xy + rot * PD[i] * uSMt * soft * 9.0, c.z - 0.0016));
+  return s / 12.0;
+}
+vec3 bgCol(vec2 fc) {
+  vec2 uv = fc / uRes;
+  vec3 c = mix(uBgB, uBgT, smoothstep(0.0, 1.0, uv.y));
+  float v = length((uv - vec2(0.5, 0.58)) * vec2(uRes.x / uRes.y, 1.0));
+  c *= 1.0 - 0.5 * smoothstep(0.25, 1.15, v);
+  return c;
+}
+vec3 envCol(vec3 d) {
+  vec3 c = mix(vec3(0.012, 0.013, 0.017), vec3(0.13, 0.14, 0.17), smoothstep(-0.25, 0.9, d.y));
+  c += vec3(2.4, 2.35, 2.25) * pow(max(dot(d, normalize(vec3(0.35, 0.85, 0.4))), 0.0), 28.0);
+  c += vec3(0.45, 0.55, 0.85) * pow(max(dot(d, normalize(vec3(-0.65, 0.35, -0.65))), 0.0), 10.0);
+  c += vec3(0.7, 0.7, 0.75) * smoothstep(0.82, 0.86, abs(d.x)) * smoothstep(-0.1, 0.3, d.y) * 0.35;
+  return c;
+}
+vec3 aces(vec3 x) { x *= uExp; return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+vec3 outc(vec3 c) { return pow(aces(c), vec3(1.0 / 2.2)); }
+vec3 lit(vec3 W, vec3 N, vec3 alb, float rough, float metal, float wrap, float sh, float ao) {
+  vec3 Vv = normalize(uEye - W);
+  float NV = max(dot(N, Vv), 0.0);
+  vec3 F0 = mix(vec3(0.04), alb, metal);
+  vec3 dif = alb * (1.0 - metal);
+  vec3 col = vec3(0.0);
+  float shp = mix(180.0, 6.0, rough), sps = mix(1.6, 0.06, rough);
+  { vec3 L = uL1; vec3 H = normalize(L + Vv); float NL = dot(N, L);
+    float d = max((NL + wrap) / (1.0 + wrap), 0.0);
+    vec3 F = F0 + (1.0 - F0) * pow(1.0 - max(dot(H, Vv), 0.0), 5.0);
+    float sp = pow(max(dot(N, H), 0.0), shp) * sps * (shp + 8.0) / 25.0;
+    col += vec3(1.0, 0.955, 0.9) * 2.3 * sh * (dif * d + F * sp * smoothstep(0.0, 0.15, NL)); }
+  { vec3 L = normalize(vec3(-0.8, 0.22, 0.56)); float NL = max((dot(N, L) + wrap) / (1.0 + wrap), 0.0);
+    col += vec3(0.5, 0.6, 0.9) * 0.5 * dif * NL; }
+  { vec3 L = normalize(vec3(0.15, 0.5, -0.85)); vec3 H = normalize(L + Vv); float NL = max(dot(N, L), 0.0);
+    col += vec3(0.75, 0.82, 1.0) * 1.1 * (dif * NL * 0.55 + F0 * pow(max(dot(N, H), 0.0), shp * 0.5) * sps); }
+  vec3 hemi = mix(vec3(0.07, 0.065, 0.06), vec3(0.26, 0.28, 0.34), N.y * 0.5 + 0.5);
+  col += dif * hemi * ao;
+  vec3 R = reflect(-Vv, N);
+  vec3 Fr = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - NV, 5.0);
+  col += envCol(R) * Fr * mix(1.0, 0.04, rough) * (0.3 + 0.7 * sh) * ao;
+  col += vec3(0.22, 0.27, 0.38) * pow(1.0 - NV, 3.0) * 0.5 * (1.0 - metal) * ao;
+  return col;
+}`;
+  const VS_BODY = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec4 aJ; layout(location=3) in vec4 aW; layout(location=4) in vec4 aM; layout(location=5) in float aG;
+uniform mat4 uB[21]; uniform mat4 uVP; uniform vec2 uHand; uniform vec3 uA[48];
+out vec3 vW; out vec3 vN; out vec3 vAct; out vec3 vR; out float vE; out float vG; out vec2 vDbg;
+void main() {
+  mat4 m = uB[int(aJ.x + 0.5)] * aW.x + uB[int(aJ.y + 0.5)] * aW.y + uB[int(aJ.z + 0.5)] * aW.z + uB[int(aJ.w + 0.5)] * aW.w;
+  vG = aG;
+  vec4 w = m * vec4(aP, 1.0);
+  vW = w.xyz; vN = mat3(m) * aN; vR = aP;
+  int i0 = int(aM.x + 0.5), i1 = int(aM.z + 0.5);
+  vAct = uA[i0] * aM.y + uA[i1] * aM.w;
+  vE = aM.y; vDbg = vec2(aM.x, aM.y);
+  bool hide = (aG > 0.5 && aG < 1.5 && uHand.x > 0.5) || (aG > 1.5 && aG < 2.5 && uHand.x < 0.5) || (aG > 2.5 && aG < 3.5 && uHand.y > 0.5) || (aG > 3.5 && uHand.y < 0.5);
+  gl_Position = hide ? vec4(0.0, 0.0, 2.0, 1.0) : uVP * w;
+}`;
+  const FS_BODY = `#version 300 es
+${COMMON}
+in vec3 vW; in vec3 vN; in vec3 vAct; in vec3 vR; in float vE; in float vG; in vec2 vDbg;
+uniform float uDebug;
+uniform vec3 uSkin; uniform vec3 uCp; uniform vec3 uCs; uniform vec3 uCt; uniform float uTime; uniform float uPulse; uniform float uHi;
+out vec4 o;
+void main() {
+  vec3 N = normalize(vN); if (!gl_FrontFacing) N = -N;
+  vec3 a = uSkin;
+  float pri = clamp(vAct.x, 0.0, 1.0) * uHi, sec = clamp(vAct.y, 0.0, 1.0) * uHi, st = clamp(vAct.z, 0.0, 1.0) * uHi;
+  float ph = (vR.x * 0.55 + vR.y + vR.z * 0.35) / 3.2 - uTime * 0.45;
+  float stripe = smoothstep(0.3, 0.7, abs(fract(ph) * 2.0 - 1.0));
+  a = mix(a, mix(uSkin, uCp, 0.5), sec * 0.9);
+  a = mix(a, uCp, pri);
+  a = mix(a, mix(uCt * 0.35, uCt, stripe), st);
+  float rough = mix(0.58, 0.45, pri), wrap = 0.3;
+  if (uDebug > 0.5) { float id = floor(vDbg.x + 0.5); float hh = fract(id * 0.618034); vec3 pc = clamp(abs(fract(hh + vec3(0.0, 2.0/3.0, 1.0/3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0); a = mix(uSkin, pc * pc, step(0.5, id) * vDbg.y); }
+  float sh = mix(1.0, shadowAt(vW, N, 1.0), 0.62);
+  vec3 c = lit(vW, N, a, rough, 0.0, wrap, sh, 1.0);
+  c += uCp * pri * (0.1 + 0.22 * uPulse);
+  o = vec4(outc(c), 1.0);
+}`;
+  const VS_GEAR = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec4 aC;
+uniform mat4 uM; uniform mat4 uVP;
+out vec3 vW; out vec3 vN; out vec4 vC;
+void main() { vec4 w = uM * vec4(aP, 1.0); vW = w.xyz; vN = mat3(uM) * aN; vC = aC; gl_Position = uVP * w; }`;
+  const FS_GEAR = `#version 300 es
+${COMMON}
+in vec3 vW; in vec3 vN; in vec4 vC;
+uniform vec4 uTint;
+out vec4 o;
+void main() {
+  vec3 N = normalize(vN); if (!gl_FrontFacing) N = -N;
+  float k = vC.a; vec3 a = mix(vC.rgb, uTint.rgb, uTint.a);
+  float rough = k > 0.9 ? 0.22 : (k > 0.6 ? 0.42 : (k > 0.25 ? 0.82 : 0.5));
+  float metal = k > 0.9 ? 1.0 : 0.0;
+  float sh = shadowAt(vW, N, 1.0);
+  vec3 c = lit(vW, N, a, rough, metal, 0.05, sh, 1.0);
+  o = vec4(outc(c), 1.0);
+}`;
+  const VS_DEPTH_GEAR = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aP; uniform mat4 uM; uniform mat4 uVP;
+void main() { gl_Position = uVP * (uM * vec4(aP, 1.0)); }`;
+  const FS_DEPTH = `#version 300 es
+precision mediump float; out vec4 o; void main() { o = vec4(1.0); }`;
+  const VS_FLOOR = `#version 300 es
+precision highp float;
+layout(location=0) in vec2 aP; uniform mat4 uVP; uniform vec3 uFC; uniform float uFR;
+out vec3 vW;
+void main() { vW = vec3(uFC.x + aP.x * uFR, uFC.y, uFC.z + aP.y * uFR); gl_Position = uVP * vec4(vW, 1.0); }`;
+  const FS_FLOOR = `#version 300 es
+${COMMON}
+in vec3 vW; uniform vec3 uFC; uniform float uFR; uniform float uGrid;
+out vec4 o;
+void main() {
+  vec3 bg = bgCol(gl_FragCoord.xy);
+  float r = length(vW.xz - uFC.xz);
+  float fade = 1.0 - smoothstep(uFR * 0.18, uFR * 0.62, r);
+  vec2 gp = vW.xz / 25.0; vec2 gw = fwidth(gp);
+  vec2 g = abs(fract(gp + 0.5) - 0.5) / max(gw, vec2(1e-4));
+  float line = (1.0 - min(min(g.x, g.y), 1.0)) * (1.0 - smoothstep(0.15, 0.6, max(gw.x, gw.y)));
+  float sh = shadowAt(vW, vec3(0.0, 1.0, 0.0), 1.6);
+  vec3 base = vec3(0.034, 0.037, 0.046) + vec3(0.03, 0.036, 0.05) * line * uGrid;
+  vec3 c = base * (0.42 + 0.58 * sh) * 1.0;
+  c += vec3(0.02, 0.022, 0.028) * (1.0 - smoothstep(0.0, uFR * 0.3, r)) * sh;
+  o = vec4(mix(bg, outc(c), fade), 1.0);
+}`;
+  const VS_BG = `#version 300 es
+precision highp float; const vec2 P[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+void main() { gl_Position = vec4(P[gl_VertexID], 0.9999, 1.0); }`;
+  const FS_BG = `#version 300 es
+${COMMON}
+out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
+
+  function Renderer(canvas, opt) {
+    opt = opt || {};
+    this.canvas = canvas;
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, premultipliedAlpha: false, preserveDrawingBuffer: !!opt.preserve, powerPreference: 'high-performance', depth: true, stencil: false });
+    if (!gl) throw new Error('WebGL2 niedostępny');
+    this.gl = gl; this.meshes = {}; this.smSize = opt.shadow || 2048;
+    this.bg = { t: lin('#0b0d12'), b: lin('#030405') };
+    this.skin = lin(opt.skin || '#737985');
+    this.exposure = 0.9; this.res = opt.res; this.bodyData = opt.body || null;
+    this._init();
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; }, false);
+    canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.meshes = {}; this.lru = new Map(); this.snap = null; this._init(); if (this.onrestore) this.onrestore(); }, false);
+  }
+  Renderer.lin = lin;
+  Renderer.prototype._prog = function (vs, fs) {
+    const gl = this.gl;
+    const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o) + '\n' + s.split('\n').map((l, i) => (i + 1) + ': ' + l).join('\n')); return o; };
+    const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) { const inf = gl.getActiveUniform(p, i); const nm = inf.name.replace(/\[0\]$/, ''); u[nm] = gl.getUniformLocation(p, inf.name); }
+    return { p, u };
+  };
+  Renderer.prototype._init = function () {
+    const gl = this.gl;
+    this.P = {
+      body: this._prog(VS_BODY, FS_BODY), bodyD: this._prog(VS_BODY, FS_DEPTH), gear: this._prog(VS_GEAR, FS_GEAR), gearD: this._prog(VS_DEPTH_GEAR, FS_DEPTH),
+      floor: this._prog(VS_FLOOR, FS_FLOOR), bg: this._prog(VS_BG, FS_BG)
+    };
+    // ciało
+    const b = this.bodyData; this.bodyCount = b.count; this.bodyType = b.idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
+    this.bodyVao = this._vao([[b.pos, 3], [b.nor, 3], [b.bj, 4], [b.bw, 4], [b.mu, 4], [b.gr, 1]], b.idx);
+    // podłoga
+    const fq = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]);
+    this.floorVao = gl.createVertexArray(); gl.bindVertexArray(this.floorVao);
+    const fb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, fb); gl.bufferData(gl.ARRAY_BUFFER, fq, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    this.emptyVao = gl.createVertexArray();
+    gl.bindVertexArray(null);
+    // mapa cieni
+    const S = this.smSize;
+    this.smTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.smTex);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, S, S);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+    this.smFbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, this.smFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.smTex, 0);
+    gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.unitCyl = this.mesh('__cyl', () => { const g = new E3.GEAR.Geo(); const c = E3.GEAR.prim.cyl(1, 1, 12, true, 0); g.push(c.pos, c.nor, c.idx, [1, 1, 1, 0.66]); return g; });
+    this.unitSph = this.mesh('__sph', () => { const g = new E3.GEAR.Geo(); const c = E3.GEAR.prim.sph(1, 14); g.push(c.pos, c.nor, c.idx, [1, 1, 1, 0.66]); return g; });
+  };
+  Renderer.prototype._vao = function (attrs, idx) {
+    const gl = this.gl, vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+    vao._bufs = [];
+    attrs.forEach(([data, n], i) => { const bf = gl.createBuffer(); vao._bufs.push(bf); gl.bindBuffer(gl.ARRAY_BUFFER, bf); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 0, 0); });
+    const ib = gl.createBuffer(); vao._bufs.push(ib); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+    gl.bindVertexArray(null); return vao;
+  };
+  // siatka sprzętu z cache (klucz -> funkcja zwracająca Geo)
+  Renderer.prototype.mesh = function (key, make) {
+    if (!this.lru) this.lru = new Map();
+    if (this.meshes[key]) { if (key[0] !== '_') { this.lru.delete(key); this.lru.set(key, 1); } return this.meshes[key]; }
+    const g = make(); const a = g.arrays ? g.arrays() : g;
+    let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+    for (let i = 0; i < a.pos.length; i += 3) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], a.pos[i + k]); mx[k] = Math.max(mx[k], a.pos[i + k]); }
+    const m = { vao: this._vao([[a.pos, 3], [a.nor, 3], [a.col, 4]], a.idx), count: a.count, type: a.idx instanceof Uint32Array ? this.gl.UNSIGNED_INT : this.gl.UNSIGNED_SHORT, mn, mx };
+    this.meshes[key] = m;
+    if (key[0] !== '_') { // LRU: zwalnianie rzadko używanych siatek sprzętu z pamięci GPU
+      this.lru.set(key, 1);
+      while (this.lru.size > 48) { const old = this.lru.keys().next().value; this.lru.delete(old); const om = this.meshes[old]; delete this.meshes[old]; if (om && om.vao) { const gl = this.gl; (om.vao._bufs || []).forEach((b) => gl.deleteBuffer(b)); gl.deleteVertexArray(om.vao); } }
+    }
+    return m;
+  };
+  Renderer.prototype._common = function (pr, f) {
+    const gl = this.gl, u = pr.u;
+    if (u.uEye) gl.uniform3fv(u.uEye, f.eye);
+    if (u.uLVP) gl.uniformMatrix4fv(u.uLVP, false, f.lvp);
+    if (u.uSMt) gl.uniform1f(u.uSMt, 1 / this.smSize);
+    if (u.uL1) gl.uniform3fv(u.uL1, f.L1);
+    if (u.uRes) gl.uniform2f(u.uRes, f.w, f.h);
+    if (u.uExp) gl.uniform1f(u.uExp, this.exposure);
+    if (u.uBgT) gl.uniform3fv(u.uBgT, this.bg.t);
+    if (u.uBgB) gl.uniform3fv(u.uBgB, this.bg.b);
+    if (u.uSM) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.smTex); gl.uniform1i(u.uSM, 0); }
+    if (u.uVP) gl.uniformMatrix4fv(u.uVP, false, f.vp);
+  };
+  // scene: {bones, hand:[l,r], act(Float32Array 72), cp, cs, ct, items:[{mesh, m, tint}], center, radius, time, pulse, hi}
+  // cam: {eye, target, fov}
+  Renderer.prototype.render = function (scene, cam, w, h, fbo) {
+    const gl = this.gl; if (this.lost) return;
+    const L1 = V.norm([0.42, 0.86, 0.5]);
+    const C = scene.center, R = scene.radius * 1.15;
+    const leye = V.add(C, V.mul(L1, R * 2));
+    const lview = M.look(leye, C, Math.abs(L1[1]) > 0.95 ? [0, 0, 1] : [0, 1, 0]);
+    const lproj = M.ortho(-R, R, -R, R, R * 0.2, R * 4);
+    const lvp = M.mul(lproj, lview);
+    const view = M.look(cam.eye, cam.target, [0, 1, 0]);
+    const near = Math.max(5, V.dist(cam.eye, cam.target) - scene.radius * 2.5), far = V.dist(cam.eye, cam.target) + scene.radius * 6 + 400;
+    const proj = M.persp(cam.fov || 30, w / h, near, far);
+    const vp = M.mul(proj, view);
+    const f = { eye: cam.eye, lvp, L1, w, h, vp };
+    // 1) cienie
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.smFbo); gl.viewport(0, 0, this.smSize, this.smSize);
+    gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.disable(gl.CULL_FACE); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3);
+    this._drawBody(this.P.bodyD, scene, { vp: lvp });
+    this._drawItems(this.P.gearD, scene, { vp: lvp }, true);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    // 2) obraz
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo || null); gl.viewport(0, 0, w, h);
+    gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.depthMask(false); gl.disable(gl.DEPTH_TEST);
+    gl.useProgram(this.P.bg.p); this._common(this.P.bg, f); gl.bindVertexArray(this.emptyVao); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
+    if (scene.floor !== false) {
+      const fp = this.P.floor; gl.useProgram(fp.p); this._common(fp, f);
+      const fy = scene.floorY || 0;
+      gl.uniform3f(fp.u.uFC, C[0], fy, C[2]); gl.uniform1f(fp.u.uFR, Math.max(260, scene.radius * 4)); gl.uniform1f(fp.u.uGrid, scene.grid == null ? 1 : scene.grid);
+      gl.bindVertexArray(this.floorVao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    this._drawItems(this.P.gear, scene, f, false);
+    this._drawBody(this.P.body, scene, f);
+    gl.bindVertexArray(null);
+  };
+  Renderer.prototype._drawBody = function (pr, scene, f) {
+    const gl = this.gl, u = pr.u; gl.useProgram(pr.p);
+    if (f.lvp) this._common(pr, f); else gl.uniformMatrix4fv(u.uVP, false, f.vp);
+    gl.uniformMatrix4fv(u.uB, false, scene.bones);
+    gl.uniform2f(u.uHand, scene.hand[0], scene.hand[1]);
+    gl.uniform3fv(u.uA, scene.act);
+    if (u.uSkin) {
+      gl.uniform3fv(u.uSkin, scene.skin || this.skin); gl.uniform3fv(u.uCp, scene.cp); gl.uniform3fv(u.uCs, scene.cs); gl.uniform3fv(u.uCt, scene.ct);
+      gl.uniform1f(u.uTime, scene.time || 0); gl.uniform1f(u.uPulse, scene.pulse || 0); gl.uniform1f(u.uHi, scene.hi == null ? 1 : scene.hi); if (u.uDebug) gl.uniform1f(u.uDebug, scene.debug ? 1 : 0);
+    }
+    gl.bindVertexArray(this.bodyVao); gl.drawElements(gl.TRIANGLES, this.bodyCount, this.bodyType, 0);
+  };
+  Renderer.prototype._drawItems = function (pr, scene, f, depth) {
+    const gl = this.gl, u = pr.u; gl.useProgram(pr.p);
+    if (!depth) this._common(pr, f); else gl.uniformMatrix4fv(u.uVP, false, f.vp);
+    for (const it of scene.items) {
+      if (depth && it.noShadow) continue;
+      gl.uniformMatrix4fv(u.uM, false, it.m);
+      if (u.uTint) gl.uniform4fv(u.uTint, it.tint || [0, 0, 0, 0]);
+      gl.bindVertexArray(it.mesh.vao); gl.drawElements(gl.TRIANGLES, it.mesh.count, it.mesh.type, 0);
+    }
+  };
+  // render do bufora poza ekranem i skopiowanie do canvasu 2D (miniatury)
+  Renderer.prototype.snapshot = function (scene, cam, w, h, ctx2d) {
+    const gl = this.gl;
+    if (!this.snap || this.snap.w !== w || this.snap.h !== h) {
+      if (this.snap) { gl.deleteFramebuffer(this.snap.fbo); gl.deleteFramebuffer(this.snap.res); gl.deleteRenderbuffer(this.snap.rbC); gl.deleteRenderbuffer(this.snap.rbD); gl.deleteRenderbuffer(this.snap.rbR); }
+      const s = { w, h };
+      const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES));
+      s.fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, s.fbo);
+      s.rbC = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, s.rbC); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, w, h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, s.rbC);
+      s.rbD = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, s.rbD); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, s.rbD);
+      s.res = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, s.res);
+      s.rbR = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, s.rbR); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, s.rbR);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      s.px = new Uint8Array(w * h * 4); s.img = new ImageData(w, h);
+      this.snap = s;
+    }
+    const s = this.snap;
+    this.render(scene, cam, w, h, s.fbo);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, s.fbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, s.res);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, s.res);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, s.px);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const d = s.img.data, row = w * 4;
+    for (let y = 0; y < h; y++) d.set(s.px.subarray((h - 1 - y) * row, (h - y) * row), y * row);
+    ctx2d.putImageData(s.img, 0, 0);
+  };
+  // siatka postaci z pliku binarnego (body.bin z e3d/mh/build.js)
+  function parseBody(buf) {
+    const h = new Uint32Array(buf, 0, 4); if (h[0] !== 0x45334231) throw new Error('Zły plik modelu');
+    const nv = h[1], ni = h[2]; let o = 16;
+    const take = (T, n, bytes) => { const a = new T(buf, o, n); o += Math.ceil(n * bytes / 4) * 4; return a; };
+    const pos = take(Float32Array, nv * 3, 4), n16 = take(Int16Array, nv * 3, 2), bj8 = take(Uint8Array, nv * 4, 1), bw8 = take(Uint8Array, nv * 4, 1), mu8 = take(Uint8Array, nv * 4, 1), gr8 = take(Uint8Array, nv, 1);
+    const idx = take(Uint16Array, ni, 2);
+    const nor = new Float32Array(nv * 3), bj = new Float32Array(nv * 4), bw = new Float32Array(nv * 4), mu = new Float32Array(nv * 4), gr = new Float32Array(nv);
+    for (let i = 0; i < nv * 3; i++) nor[i] = n16[i] / 32767;
+    for (let i = 0; i < nv * 4; i++) { bj[i] = bj8[i]; bw[i] = bw8[i] / 255; mu[i] = (i & 1) ? mu8[i] / 255 : mu8[i]; }
+    if (E3.SK && E3.SK.toeSplit) E3.SK.toeSplit(pos, bj, bw, nv, 1);
+    for (let i = 0; i < nv; i++) gr[i] = gr8[i];
+    return { pos: new Float32Array(pos), nor, bj, bw, mu, gr, idx: new Uint16Array(idx), count: ni };
+  }
+  E3.parseBody = parseBody;
+  E3.loadBody = function (url) { return fetch(url || 'body.bin').then((r) => { if (!r.ok) throw new Error('Brak modelu 3D'); return r.arrayBuffer(); }).then(parseBody); };
+  E3.Renderer = Renderer;
+})();
+
+;
+// ---- anim.js ----
+// E3 — animacja: interpolacja póz, oś czasu, rekwizyty (hantle, sztangi, linki), granice sceny.
+(function () {
+  'use strict';
+  const { V, Q, M } = E3; const SK = E3.SK, G3 = E3.GEAR;
+  const DIRK = { d: 1, fd: 1, f: 1, n: 1, hf: 1, hn: 1, bar: 1, sd: 1, Rq: 1, fq: 1 };
+  const isNum = (x) => typeof x === 'number';
+  const isVec = (x) => Array.isArray(x) && x.every(isNum);
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  // dopełnij brakujące klucze (żeby obie pozy miały tę samą strukturę)
+  function unify(a, b) {
+    const o = {};
+    for (const k of new Set([...Object.keys(a || {}), ...Object.keys(b || {})])) {
+      const x = a ? a[k] : undefined, y = b ? b[k] : undefined;
+      if (x === undefined) o[k] = clone(y);
+      else if (x && typeof x === 'object' && !Array.isArray(x) && y && typeof y === 'object' && !Array.isArray(y)) o[k] = unify(x, y);
+      else o[k] = clone(x);
+    }
+    return o;
+  }
+  // interpolacja Catmull-Rom po wartościach liczbowych (p0..p3), u w [0,1]
+  function cr(p0, p1, p2, p3, u, key) {
+    if (isNum(p1)) {
+      const a = isNum(p0) ? p0 : p1, d = isNum(p3) ? p3 : p2, b = isNum(p2) ? p2 : p1;
+      const u2 = u * u, u3 = u2 * u;
+      return 0.5 * ((2 * p1) + (-a + b) * u + (2 * a - 5 * p1 + 4 * b - d) * u2 + (-a + 3 * p1 - 3 * b + d) * u3);
+    }
+    if (isVec(p1)) {
+      // kierunki i kwaterniony: przy dużym kącie interpolacja po łuku (stała prędkość kątowa, bez "przeskoku" przez zero)
+      if (DIRK[key] && isVec(p2) && p2.length === p1.length) {
+        const la = Math.hypot(...p1), lb = Math.hypot(...p2);
+        if (la > 1e-6 && lb > 1e-6) {
+          const A = p1.map((x) => x / la); let B = p2.map((x) => x / lb); let dot = 0; for (let i = 0; i < A.length; i++) dot += A[i] * B[i];
+          if (A.length === 4 && dot < 0) { B = B.map((x) => -x); dot = -dot; }
+          const th = Math.acos(Math.max(-1, Math.min(1, dot)));
+          if (th > 0.35 && th < 3.05) { const s = Math.sin(th), w1 = Math.sin((1 - u) * th) / s, w2 = Math.sin(u * th) / s; return A.map((x, i) => x * w1 + B[i] * w2); }
+        }
+      }
+      if (DIRK[key] && p1.length === 4) { // kwaterniony: wszystkie punkty kontrolne na tej samej półsferze co p1 (q i -q to ten sam obrót)
+        const al = (q) => { if (!isVec(q) || q.length !== 4) return q; let d = 0; for (let i = 0; i < 4; i++) d += q[i] * p1[i]; return d < 0 ? q.map((x) => -x) : q; };
+        p0 = al(p0); p2 = al(p2); p3 = al(p3);
+      }
+      const r = p1.map((_, i) => cr(p0 && p0[i], p1[i], p2 && p2[i] != null ? p2[i] : p1[i], p3 && p3[i], u));
+      if (DIRK[key]) { const l = Math.hypot(...r); if (l > 1e-6) return r.map((x) => x / l); }
+      return r;
+    }
+    if (p1 && typeof p1 === 'object' && !Array.isArray(p1)) {
+      const o = {};
+      for (const k in p1) o[k] = cr(p0 && p0[k], p1[k], p2 && p2[k] !== undefined ? p2[k] : p1[k], p3 && p3[k], u, k);
+      return o;
+    }
+    return u < 0.5 ? p1 : (p2 !== undefined ? p2 : p1);
+  }
+  // muskuły -> tablica aktywacji (24 x vec3: główne, pomocnicze, rozciągane)
+  function actArray(m) {
+    const a = new Float32Array(144); const MID = E3.BODY.MID;
+    // nazwa[:L|:R]; m.side ogranicza całą listę do jednej strony
+    const put = (list, k, v) => (list || '').split(',').map((s) => s.trim()).filter(Boolean).forEach((n) => {
+      const [nm, sd0] = n.split(':'); const sd = sd0 || (m.side || ''); const id = MID[nm]; if (!id) return;
+      const ids = sd === 'L' ? [id] : sd === 'R' ? [id + 24] : [id, id + 24];
+      for (const i of ids) a[i * 3 + k] = Math.max(a[i * 3 + k], v);
+    });
+    if (m) { put(m.s, 1, 1); put(m.p, 0, 1); put(m.st, 2, 1); }
+    for (let i = 1; i < 48; i++) { if (a[i * 3] > 0) { a[i * 3 + 1] = 0; } }
+    return a;
+  }
+  function basisM(X, Y, Z, T) {
+    const m = new Float32Array(16);
+    m[0] = X[0]; m[1] = X[1]; m[2] = X[2]; m[4] = Y[0]; m[5] = Y[1]; m[6] = Y[2]; m[8] = Z[0]; m[9] = Z[1]; m[10] = Z[2]; m[12] = T[0]; m[13] = T[1]; m[14] = T[2]; m[15] = 1; return m;
+  }
+  function segM(a, b, r) { // walec jednostkowy (oś Y, wysokość 1) od a do b o promieniu r
+    const d = V.sub(b, a), L = Math.max(1e-3, V.len(d)); const q = Q.between([0, 1, 0], d);
+    return M.qts(q, V.lerp(a, b, 0.5), [r, L, r]);
+  }
+  // modele rekwizytów (siatki dodatkowe)
+  const PROPS = {
+    dhandle: function () { // uchwyt D do wyciągu, oś X = uchwyt
+      const g = new G3.Geo();
+      G3.cylAB(g, [-6.5, 0, 0], [6.5, 0, 0], 1.7, G3.C.rubber, 14, 0.5);
+      G3.cylAB(g, [-7.8, 0, 0], [7.8, 0, 0], 1.0, G3.C.chrome, 10);
+      const t = G3.prim.torus(7.6, 0.7, 24, 8); // pałąk D
+      const half = { pos: [], nor: [], idx: [] };
+      g.push(t.pos, t.nor, t.idx, G3.C.chrome, M.qts(Q.axis([1, 0, 0], 90), [0, 5.2, 0], [1.02, 1, 0.75]));
+      return g;
+    },
+    rope: function () { // lina do triceps/face pull (dwie końcówki); X = rozstaw
+      const g = new G3.Geo();
+      for (const s of [-1, 1]) { G3.cylAB(g, [0, 6, 0], [s * 7, -10, 0], 1.6, G3.C.cable, 10, 0.8); G3.sphAt(g, [s * 7, -11, 0], 2.4, G3.C.rubber); }
+      G3.sphAt(g, [0, 7, 0], 2.0, G3.C.chrome);
+      return g;
+    },
+    vbar: function () {
+      const g = new G3.Geo();
+      for (const s of [-1, 1]) { G3.cylAB(g, [0, 8, 0], [s * 7.5, -2, 0], 1.3, G3.C.chrome, 10); G3.cylAB(g, [s * 7.5, -2, 0], [s * 8.5, -13, 0], 1.8, G3.C.rubber, 12, 0.6); }
+      return g;
+    },
+    kettlebell: function () {
+      const g = new G3.Geo(); G3.sphAt(g, [0, -13, 0], 9.5, G3.C.plate);
+      G3.cylAB(g, [-5.5, -5, 0], [-5.5, 2, 0], 1.6, G3.C.plate, 10); G3.cylAB(g, [5.5, -5, 0], [5.5, 2, 0], 1.6, G3.C.plate, 10);
+      G3.cylAB(g, [-6, 2, 0], [6, 2, 0], 1.7, G3.C.plate, 12, 0.6); return g;
+    },
+    nbar: function () { // szeroki drążek z uchwytami neutralnymi (uchwyty wzdłuż Z w x = ±24)
+      const g = new G3.Geo(), C = G3.C;
+      G3.cylAB(g, [-30, 7, 0], [30, 7, 0], 1.5, C.chrome, 14);
+      for (const s of [-1, 1]) {
+        G3.cylAB(g, [s * 30, 7, 0], [s * 30, 0, 0], 1.4, C.chrome, 12); G3.sphAt(g, [s * 30, 7, 0], 1.5, C.chrome);
+        G3.cylAB(g, [s * 30, 0, -8], [s * 30, 0, 8], 1.2, C.chrome, 12);
+        G3.cylAB(g, [s * 24, 0, -7], [s * 24, 0, 7], 1.9, C.rubber, 14, 0.6);
+        G3.cylAB(g, [s * 24, 0, -8], [s * 30, 0, -8], 1.2, C.chrome, 10); G3.cylAB(g, [s * 24, 0, 8], [s * 30, 0, 8], 1.2, C.chrome, 10);
+      }
+      G3.sphAt(g, [0, 9, 0], 2.2, C.steel);
+      return g;
+    },
+    plate: function () { const g = new G3.Geo(); G3.cylAB(g, [0, 0, -1.6], [0, 0, 1.6], 17, G3.C.plate, 28, 0.6); G3.cylAB(g, [0, 0, -1.8], [0, 0, 1.8], 3, G3.C.chrome, 14); return g; }
+  };
+  function propMesh(R, m, o) {
+    const key = m + ':' + JSON.stringify(o || {});
+    return R.mesh(key, () => (PROPS[m] ? PROPS[m](o || {}) : G3.MODELS[m](o || {})));
+  }
+  // ---- ujednolicenie kluczy przed interpolacją ----
+  // Każdy klucz zachowuje dokładnie własną pozę; brakujące pola nie są brane z innych kluczy, tylko wyliczane z jego własnej pozy.
+  const LIMBS = ['aL', 'aR', 'lL', 'lR'];
+  const LT = { aL: ['p', 'g', 'w'], aR: ['p', 'g', 'w'], lL: ['b', 'a'], lR: ['b', 'a'] };
+  function ltype(L, s) { if (!s) return null; for (const t of LT[L]) if (s[t] !== undefined) return t + '|' + (s.rel || '') + (Array.isArray(s[t]) ? '' : '|j:' + (s[t].j || '') + ':' + (s[t].r || '')); return 'fk|' + (s.rel || ''); }
+  const relDir = (sol, rel, v) => (!rel || rel === 'w') ? v : Q.rot(Q.conj(sol.G[rel === 'c' ? E3.SK.IX.chest : E3.SK.IX.pelvis]), v);
+  const r4 = (v) => v.map((x) => Math.round(x * 1e4) / 1e4);
+  function prepOwn(L, s) {
+    if (L[0] === 'a') {
+      if (s.h == null) s.h = s.g !== undefined ? 'fist' : 'flat';
+      if (!s.hn && s.p === undefined) { const gt = s.grip || (s.g !== undefined ? 'pro' : 'neu'); s.ga = gt === 'pro' ? 90 : gt === 'sup' ? -90 : (s.ga || 0); s.grip = 'neu'; }
+      if (s.fl != null) for (const t of ['p', 'g', 'w']) if (Array.isArray(s[t])) { s[t] = [s[t][0], s.fl, s[t][2]]; delete s.fl; break; }
+    } else if (s.fl != null) {
+      for (const t of ['b', 'a']) if (Array.isArray(s[t])) { s[t] = [s[t][0], s.fl, s[t][2]]; delete s.fl; break; }
+    }
+    return s;
+  }
+  // różne typy celu (albo układy) w kolejnych kluczach -> cele IK w układzie świata
+  function toWorld(keys, L) {
+    const SK = E3.SK, lim = SK.LIMB[L]; let prevQ = null;
+    keys.forEach((k) => {
+      const sol = SK.solve(k.P);
+      const S = sol.P[lim.r], E = sol.P[lim.m], W = sol.P[lim.e];
+      const u = V.norm(V.sub(W, S)); let v = V.perp(V.sub(E, S), u);
+      if (L[0] === 'l' && sol.foot[L[1]].v) v = sol.foot[L[1]].v;
+      else if (V.len(v) < 0.22 * lim.a && sol.hinge && sol.hinge[L]) v = V.cross(sol.hinge[L], u);
+      v = V.len(v) > 1e-6 ? V.norm(v) : [0, 0, L[0] === 'a' ? -1 : 1];
+      if (L[0] === 'a') { const h = sol.hand[L[1]]; k.P[L] = { w: r4(W), pole: r4(v), hf: r4(h.F), hn: r4(h.N), h: h.style, rel: 'w' }; }
+      else {
+        let q = sol.G[lim.e].slice();
+        if (prevQ && q[0] * prevQ[0] + q[1] * prevQ[1] + q[2] * prevQ[2] + q[3] * prevQ[3] < 0) q = q.map((x) => -x);
+        prevQ = q; k.P[L] = { a: r4(W), pole: r4(v), fq: r4(q), tp: Math.round((sol.foot[L[1]].tp || 0) * 10) / 10, rel: 'w' };
+      }
+    });
+  }
+  // brakujące pola wyliczone z własnej pozy klucza: biegun (kierunek zgięcia), orientacja dłoni, orientacja stopy
+  function fillFree(keys, L) {
+    const SK = E3.SK, n = keys.length, lim = SK.LIMB[L], arm = L[0] === 'a';
+    const S0 = keys.map((k) => k.P[L]);
+    const fk = !LT[L].some((t) => S0[0][t] !== undefined);
+    const sols = keys.map((k) => SK.solve(k.P));
+    // biegun
+    if (S0.some((s) => !s.pole)) {
+      const pol = new Array(n).fill(null);
+      keys.forEach((k, i) => {
+        const s = k.P[L]; if (s.pole) return;
+        const sol = sols[i], S = sol.P[lim.r], E = sol.P[lim.m], W = sol.P[lim.e];
+        const u = V.norm(V.sub(W, S)); let v = V.perp(V.sub(E, S), u);
+        if (!arm && sol.foot[L[1]].v && !fk) v = sol.foot[L[1]].v;
+        else if (arm && !fk && V.len(v) < 0.22 * lim.a && sol.hinge && sol.hinge[L]) v = V.cross(sol.hinge[L], u);
+        if (fk ? V.len(v) > 0.22 * lim.a : V.len(v) > 1e-6) pol[i] = relDir(sol, s.rel, V.norm(v));
+      });
+      keys.forEach((k, i) => {
+        const s = k.P[L]; if (s.pole) return;
+        let p = pol[i]; for (let d = 1; d < n && !p; d++) p = pol[(i + d) % n] || pol[(i - d + n) % n];
+        if (p) s.pole = r4(p);
+      });
+    }
+    if (arm) {
+      const has = (s) => (s.hn ? 1 : 0) + (s.hf ? 2 : 0) + (s.bar ? 4 : 0);
+      if (new Set(S0.map(has)).size > 1) keys.forEach((k, i) => { const s = k.P[L], h = sols[i].hand[L[1]]; s.hn = r4(relDir(sols[i], s.rel, h.N)); s.hf = r4(relDir(sols[i], s.rel, h.F)); delete s.bar; });
+    } else {
+      const FO = ['fy', 'hr', 'fr', 'ft', 'fp', 'ak', 'fq', 'tp'];
+      const sig = (s) => FO.filter((f) => s[f] !== undefined).join(',');
+      if (new Set(S0.map(sig)).size > 1) {
+        let prevQ = null;
+        keys.forEach((k, i) => {
+          const s = k.P[L]; let q = sols[i].G[lim.e].slice();
+          if (prevQ && q[0] * prevQ[0] + q[1] * prevQ[1] + q[2] * prevQ[2] + q[3] * prevQ[3] < 0) q = q.map((x) => -x);
+          prevQ = q; const tp = sols[i].foot[L[1]].tp || 0;
+          for (const f of FO) delete s[f]; s.fq = r4(q); s.tp = Math.round(tp * 10) / 10;
+        });
+      }
+    }
+  }
+  // ramiona FK: chwyt jako kąt obrotu przedramienia względem zawiasu łokcia, dopasowany tak, by w kluczach dłoń była dokładnie jak w autorskiej pozie
+  function elbowGrips(keys) {
+    const SK = E3.SK;
+    for (const L of ['aL', 'aR']) {
+      const side = L === 'aL' ? 1 : -1; let prev = null;
+      keys.forEach((k) => {
+        const s = k.P[L]; if (!s || s.p !== undefined || s.g !== undefined || s.w !== undefined || s.hn || s.bar || s.gsem) return;
+        const sol = SK.solve(k.P); const h = sol.hinge && sol.hinge[L], hd = sol.hand[L[1]]; if (!h || !hd) return;
+        const Nneu = V.mul(h, -side), Npro = V.cross(h, hd.F);
+        let ga = Math.atan2(V.dot(hd.N, Npro), V.dot(hd.N, Nneu)) * 180 / Math.PI;
+        if (prev != null) { while (ga - prev > 180) ga -= 360; while (ga - prev < -180) ga += 360; }
+        prev = ga; s.ga = Math.round(ga * 10) / 10; s.grip = 'neu'; s.gsem = 'el';
+      });
+    }
+  }
+  // keys: [{p: poza autorska, P: poza ujednolicona}], restFn: opcjonalne ułożenie ciała (kontakty) po kolei kluczy
+  function canon(keys, restFn) {
+    const n = keys.length; if (!n) return keys;
+    const own = keys.map((k) => { const o = {}; for (const L of LIMBS) if (k.p[L]) o[L] = prepOwn(L, clone(k.p[L])); return o; });
+    for (const L of LIMBS) {
+      for (let i = 0; i < n; i++) {
+        let j = i; for (let c = 0; c < n && !own[j][L]; c++) j = (j - 1 + n) % n;
+        if (own[j][L]) keys[i].P[L] = clone(own[j][L]); else delete keys[i].P[L];
+      }
+    }
+    if (restFn) keys.forEach((k, i) => { k.P = restFn(k.P, i); });
+    for (const L of LIMBS) {
+      const specs = keys.map((k) => k.P[L]); if (specs.some((s) => !s)) continue;
+      if (new Set(specs.map((s) => ltype(L, s))).size > 1) toWorld(keys, L); else fillFree(keys, L);
+    }
+    elbowGrips(keys);
+    return keys;
+  }
+  // kompilacja specyfikacji ćwiczenia
+  function compile(spec, mus) {
+    const keys = spec.keys.map((k) => Object.assign({ t: 1, hold: 0 }, k));
+    // ujednolicenie struktur póz
+    let all = {}; keys.forEach((k) => { all = unify(all, k.p); });
+    keys.forEach((k) => { k.P = unify(k.p, all); });
+    canon(keys);
+    const n = keys.length;
+    // ruchy: od przystanku do przystanku przez punkty pośrednie
+    const stops = []; keys.forEach((k, i) => { if (!k.via) stops.push(i); });
+    if (!stops.length) stops.push(0);
+    const moves = []; let T = 0;
+    for (let j = 0; j < stops.length; j++) {
+      const a = stops[j], b = stops[(j + 1) % stops.length];
+      const pts = [a]; let i = a; do { i = (i + 1) % n; pts.push(i); } while (i !== b);
+      if (stops.length === 1 && n === 1) { pts.length = 1; }
+      const durs = pts.slice(1).map((pi) => keys[pi].t);
+      const D = durs.reduce((x, y) => x + y, 0);
+      const hold = keys[a].hold || 0;
+      moves.push({ a, b, pts, durs, D, hold, t0: T, ez: keys[b].ez || 'io' });
+      T += hold + D;
+    }
+    const clip = { spec, keys, moves, dur: Math.max(0.001, T), act: actArray(mus) };
+    clip.pose = function (t) {
+      t = ((t % clip.dur) + clip.dur) % clip.dur;
+      for (const mv of moves) {
+        if (t < mv.t0 + mv.hold + mv.D || mv === moves[moves.length - 1]) {
+          const lt = t - mv.t0;
+          if (lt <= mv.hold || mv.D <= 0) return { p: keys[mv.a].P, cue: keys[mv.a].hc || keys[mv.a].c, ph: 'hold', k: mv.a, u: 0, ef: keys[mv.a].ef || 0 };
+          const fe = E3.ease[mv.ez] || E3.ease.io;
+          let u = fe(Math.min(1, (lt - mv.hold) / mv.D));
+          // pozycja na łamanej punktów wg czasów
+          let acc = 0, si = 0; const fr = mv.durs.map((d) => d / mv.D);
+          while (si < fr.length - 1 && u > acc + fr[si]) { acc += fr[si]; si++; }
+          const lu = fr[si] > 0 ? Math.min(1, (u - acc) / fr[si]) : 1;
+          const P = mv.pts; const i1 = P[si], i2 = P[si + 1];
+          const i0 = si > 0 ? P[si - 1] : i1, i3 = si + 2 < P.length ? P[si + 2] : i2;
+          const p = cr(keys[i0].P, keys[i1].P, keys[i2].P, keys[i3].P, lu);
+          const ef0 = keys[mv.a].ef || 0, ef1 = keys[mv.b].ef || 0;
+          return { p, cue: keys[mv.b].c, ph: 'move', k: mv.b, u, ef: ef0 + (ef1 - ef0) * u };
+        }
+      }
+      return { p: keys[0].P, cue: keys[0].c, ph: 'hold', k: 0, u: 0, ef: 0 };
+    };
+    return clip;
+  }
+  // zbudowanie sceny dla renderera w chwili t
+  function frame(R, clip, t, out) {
+    const spec = clip.spec, f = clip.pose(t);
+    const sol = SK.solve(f.p);
+    out = out || {};
+    out.bpts = null; out.sol = sol; out.cue = f.cue; out.ph = f.ph; out.k = f.k; out.ef = f.ef;
+    out.bones = SK.skinMats(sol, out.bones);
+    out.hand = [sol.hand.L && sol.hand.L.style === 'fist' ? 0 : 1, sol.hand.R && sol.hand.R.style === 'fist' ? 0 : 1];
+    out.act = clip.act;
+    const items = [];
+    for (const g of spec.gear || []) {
+      const mesh = propMesh(R, g.m, g.o);
+      const m = M.qts(Q.mul(Q.axis([0, 1, 0], g.yaw || 0), Q.axis([1, 0, 0], g.pitch || 0)), g.at || [0, 0, 0], 1);
+      items.push({ mesh, m });
+    }
+    const hc = (s) => sol.hand[s];
+    const pt = (x) => {
+      if (Array.isArray(x) && typeof x[0] === 'string') { let c = [0, 0, 0]; for (const y of x) c = V.add(c, pt(y)); return V.mul(c, 1 / x.length); }
+      if (x && !Array.isArray(x) && typeof x === 'object') { const c = pt(x.at); return x.o ? V.add(c, x.o) : c; }
+      if (typeof x !== 'string') return x;
+      if (x.length === 1) return hc(x).c;
+      if (x === 'fL' || x === 'fR') return sol.foot[x[1]].ball;
+      const nm = x.split(':')[0], rp = JSON.parse(x.split(':').slice(1).join(':') || 'null');
+      return rp ? SK.at(sol, nm, rp) : sol.P[SK.IX[nm]];
+    };
+    for (const p of spec.props || []) {
+      if (p.vis) { const tt = (((t || 0) % clip.dur) + clip.dur) % clip.dur; if (!p.vis.some((w) => tt >= w[0] && tt < w[1])) continue; }
+      if (p.m) {
+        const mesh = propMesh(R, p.m, p.mo || (p.o && !Array.isArray(p.o) ? p.o : null)); // opcje modelu: mo (o tylko gdy obiekt)
+        const off = p.po || (Array.isArray(p.o) ? p.o : null); // przesunięcie położenia: po (o tylko gdy tablica)
+        let m;
+        if (p.hand) {
+          const h = hc(p.hand); if (!h) continue;
+          let X = h.B, Y = h.N, Z = h.F;
+          if (p.alongF) { X = h.F; Y = h.N; Z = V.norm(V.cross(X, Y)); }
+          if (p.hang) { X = h.B; Y = V.mul(h.F, -1); Z = V.norm(V.cross(X, Y)); } // uchwyt w pięści, ciężar w kierunku palców (kettlebell)
+          if (p.rot) { const q = Q.axis(Z, p.rot); X = Q.rot(q, X); Y = Q.rot(q, Y); }
+          const c = p.off ? V.add(h.c, V.add(V.add(V.mul(X, p.off[0]), V.mul(Y, p.off[1])), V.mul(Z, p.off[2]))) : h.c;
+          m = basisM(X, Y, Z, c);
+        } else if (p.hands) {
+          const a = hc('L').c, b = hc('R').c; let X = V.norm(V.sub(a, b));
+          let up = p.up ? p.up : V.norm(V.add(hc('L').N, hc('R').N)); if (V.len(up) < 0.1) up = [0, 1, 0];
+          let Y = V.norm(V.perp(up, X)); if (!isFinite(Y[0])) Y = V.norm(V.perp([0, 1, 0], X));
+          if (p.alongF) { const ac = X; X = V.norm(V.add(hc('L').F, hc('R').F)); Y = V.norm(V.perp(ac, X)); }
+          const Z = V.cross(X, Y);
+          let c = V.lerp(a, b, 0.5); if (p.off) c = V.add(c, V.add(V.add(V.mul(X, p.off[0]), V.mul(Y, p.off[1])), V.mul(Z, p.off[2])));
+          m = basisM(X, Y, Z, c);
+        } else if (p.pt) { // podąża za punktem (dłoń, stopa, staw), orientacja stała; rail: [punkt, kierunek] ogranicza ruch do prostej
+          const L = Array.isArray(p.pt) ? p.pt : [p.pt]; let c = [0, 0, 0];
+          for (const x of L) c = V.add(c, pt(x)); c = V.mul(c, 1 / L.length);
+          if (off) c = V.add(c, off);
+          let qa = null;
+          if (p.along) { const d = V.norm(V.sub(p.along[0], c)); c = V.add(c, V.mul(d, p.along[1])); qa = Q.between([0, 0, 1], d); }
+          if (p.rail) { const d = V.norm(p.rail[1]); c = V.add(p.rail[0], V.mul(d, V.dot(V.sub(c, p.rail[0]), d))); }
+          if (p.fix) for (let k = 0; k < 3; k++) if (p.fix[k] != null) c[k] = p.fix[k];
+          const q = qa ? qa : p.q ? Q.axis(p.q[0], p.q[1]) : Q.mul(Q.axis([0, 1, 0], p.yaw || 0), Q.axis([1, 0, 0], p.pitch || 0));
+          m = M.qts(p.roll ? Q.mul(q, Q.axis([0, 0, 1], p.roll)) : q, c, 1);
+        } else if (p.j) { // przyczepiony do stawu: o = przesunięcie w układzie stawu, q = [oś, kąt] obrót modelu
+          const ji = SK.IX[p.j]; const G = sol.G[ji];
+          let q = G; if (p.q) q = Q.mul(G, Q.axis(p.q[0], p.q[1]));
+          m = M.qts(q, V.add(sol.P[ji], Q.rot(G, off || [0, 0, 0])), 1);
+        } else m = M.qts(Q.axis([0, 1, 0], p.yaw || 0), p.at || [0, 0, 0], 1);
+        items.push({ mesh, m, prop: p });
+        if (p.cable) { // linka od bloczka do punktu zaczepienia rekwizytu
+          const att = M.xf(m, p.att || [0, 0, 0]);
+          items.push({ mesh: R.unitCyl, m: segM(p.cable, att, 0.35), tint: [0.06, 0.06, 0.065, 1] });
+          out.cableLen = (out.cableLen || 0) + V.dist(p.cable, att);
+        }
+      }
+      if (p.band) { // guma: łańcuch segmentów z lekkim zwisem
+        const a = pt(p.band[0]), b = pt(p.band[1]); const N = 10, sag = p.sag == null ? 0 : p.sag; let prev = a;
+        const col = p.col || [0.85, 0.3, 0.22, 0.33];
+        for (let i = 1; i <= N; i++) { const u = i / N; const q = V.add(V.lerp(a, b, u), [0, -sag * 4 * u * (1 - u), 0]); items.push({ mesh: R.unitCyl, m: segM(prev, q, p.w || 0.9), tint: col }); prev = q; }
+      }
+      if (p.rope) { // skakanka: pętla od dłoni do dłoni obracająca się wokół osi dłoni (th = 0: pod stopami)
+        const a = hc('L').c, b = hc('R').c, o = p.rope, th = o.phase + 2 * Math.PI * (t || 0) / o.period, N = 22;
+        const d = [0, -Math.cos(th), Math.sin(th)]; let prev = a;
+        for (let i = 1; i <= N; i++) { const u = i / N, sw = Math.sin(Math.PI * u);
+          const q = V.add(V.add(V.lerp(a, b, u), V.mul(d, o.r * Math.pow(Math.max(0, sw), 0.55))), [(u < 0.5 ? 1 : -1) * 6 * sw, 0, 0]);
+          items.push({ mesh: R.unitCyl, m: segM(prev, q, o.w || 0.5), tint: o.col || [0.85, 0.3, 0.22, 0.33] }); prev = q; (out.bpts || (out.bpts = [])).push(q); }
+      }
+      if (p.lever) { // dźwignia maszyny: od osi do uchwytu
+        const a = p.lever[0], b = pt(p.lever[1]);
+        items.push({ mesh: R.unitCyl, m: segM(a, b, p.r || 2.2), tint: [0.2, 0.21, 0.24, 1] });
+        items.push({ mesh: R.unitSph, m: M.qts(Q.id(), a, (p.r || 2.2) * 1.6), tint: [0.5, 0.52, 0.56, 1] });
+      }
+    }
+    out.items = items;
+    return out;
+  }
+  // granice sceny: próbkowanie klatek
+  function bounds(R, clip, n) {
+    n = n || 24; let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+    const add = (p) => { for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], p[k]); mx[k] = Math.max(mx[k], p[k]); } };
+    const tmp = {};
+    let gearMn = [1e9, 1e9, 1e9], gearMx = [-1e9, -1e9, -1e9];
+    for (let i = 0; i < n; i++) {
+      const fr = frame(R, clip, clip.dur * i / n, tmp); const s = fr.sol;
+      s.P.forEach(add); if (fr.bpts) fr.bpts.forEach(add); add(SK.at(s, 'head', [0, 176, 0])); add(SK.at(s, 'head', [0, 160, 10]));
+      for (const k of ['L', 'R']) { if (s.hand[k]) add(V.add(s.hand[k].c, V.mul(s.hand[k].F, 3))); if (s.foot[k]) { add(s.foot[k].ball); add(V.add(s.foot[k].ball, [0, 0, 8])); } }
+      if (i === 0) for (const it of fr.items) {
+        if (it.prop && (it.prop.hand || it.prop.hands || it.prop.j || it.prop.pt)) continue;
+        const a = it.mesh.mn, b = it.mesh.mx;
+        for (let c = 0; c < 8; c++) { const p = M.xf(it.m, [c & 1 ? b[0] : a[0], c & 2 ? b[1] : a[1], c & 4 ? b[2] : a[2]]); for (let k = 0; k < 3; k++) { gearMn[k] = Math.min(gearMn[k], p[k]); gearMx[k] = Math.max(gearMx[k], p[k]); } }
+      }
+    }
+    const bodyC = V.mul(V.add(mn, mx), 0.5);
+    const allMn = mn.map((v, k) => Math.min(v, gearMn[k])), allMx = mx.map((v, k) => Math.max(v, gearMx[k]));
+    // kadr: ciało ważniejsze niż sprzęt — sprzęt rozszerza kadr tylko częściowo
+    const fMn = mn.map((v, k) => v + (allMn[k] - v) * 0.6), fMx = mx.map((v, k) => v + (allMx[k] - v) * 0.6);
+    const c = V.mul(V.add(fMn, fMx), 0.5);
+    return { mn: fMn, mx: fMx, c, r: V.len(V.sub(fMx, fMn)) / 2, body: { mn, mx, c: bodyC }, all: { mn: allMn, mx: allMx } };
+  }
+  E3.ANIM = { compile, frame, bounds, actArray, unify, cr, PROPS, segM, basisM, canon };
+})();
+
+;
+// ---- view.js ----
+// E3 — przeglądarka 3D: wspólny renderer, kamera orbitalna, odtwarzanie, fazy ruchu, miniatury.
+(function () {
+  'use strict';
+  const { V } = E3; const D2R = Math.PI / 180;
+  const lin = (h) => E3.Renderer.lin(h);
+
+  // ---------- wspólny renderer (jeden kontekst WebGL) ----------
+  let R = null, readyP = null;
+  const IDB = { db: null };
+  function idb() {
+    return new Promise((res) => {
+      if (IDB.db) return res(IDB.db);
+      try {
+        const rq = indexedDB.open('e3cache', 1);
+        rq.onupgradeneeded = () => rq.result.createObjectStore('kv');
+        rq.onsuccess = () => { IDB.db = rq.result; res(IDB.db); };
+        rq.onerror = () => res(null);
+      } catch (e) { res(null); }
+    });
+  }
+  const idbGet = (k) => idb().then((db) => new Promise((res) => { if (!db) return res(null); try { const r = db.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => res(r.result || null); r.onerror = () => res(null); } catch (e) { res(null); } }));
+  const idbPut = (k, v) => idb().then((db) => { if (!db) return; try { db.transaction('kv', 'readwrite').objectStore('kv').put(v, k); } catch (e) { } });
+  function buildBody() { return E3.loadBody(E3.BODY_URL || 'body.bin'); }
+  E3.ready = function () {
+    if (readyP) return readyP;
+    readyP = buildBody().then((body) => {
+      const cv = document.createElement('canvas'); cv.className = 'e3v-cv';
+      R = new E3.Renderer(cv, { body });
+      R.onrestore = () => { VIEWERS.forEach((v) => { v.camS = null; v._kick(true); }); };
+      E3.R = R; return R;
+    });
+    readyP.catch(() => { readyP = null; });
+    return readyP;
+  };
+  E3.ok = function () { try { const c = document.createElement('canvas'); return !!(window.WebGL2RenderingContext && c.getContext('webgl2')); } catch (e) { return false; } };
+  // ---------- rejestr przeglądarek (jeden wspólny canvas) ----------
+  const VIEWERS = new Set(); let ACTIVE = null;
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) VIEWERS.forEach((v) => v._kick()); });
+  E3.active = () => ACTIVE;
+
+  // ---------- kadrowanie ----------
+  function camBasis(yaw, pitch) {
+    const yr = yaw * D2R, pr = pitch * D2R;
+    const f = [Math.sin(yr) * Math.cos(pr), Math.sin(pr), Math.cos(yr) * Math.cos(pr)];
+    const r = V.norm(V.cross([0, 1, 0], f)); const u = V.cross(f, r);
+    return { f, r, u };
+  }
+  function fit(pts, yaw, pitch, fov, asp, margin) {
+    const { f, r, u } = camBasis(yaw, pitch);
+    let mnx = 1e9, mxx = -1e9, mny = 1e9, mxy = -1e9, sz = 0;
+    for (const p of pts) { const x = V.dot(p, r), y = V.dot(p, u); mnx = Math.min(mnx, x); mxx = Math.max(mxx, x); mny = Math.min(mny, y); mxy = Math.max(mxy, y); sz += V.dot(p, f); }
+    const cx = (mnx + mxx) / 2, cy = (mny + mxy) / 2, cz = sz / pts.length;
+    const tgt = V.add(V.add(V.mul(r, cx), V.mul(u, cy)), V.mul(f, cz));
+    const tv = Math.tan(fov / 2 * D2R), th = tv * asp;
+    let d = 0;
+    for (const p of pts) {
+      const q = V.sub(p, tgt); const z = V.dot(q, f), x = Math.abs(V.dot(q, r)), y = Math.abs(V.dot(q, u));
+      d = Math.max(d, z + x * (1 + margin) / th, z + y * (1 + margin) / tv);
+    }
+    return { tgt, dist: d };
+  }
+  function clipPoints(clip) {
+    const pts = []; const tmp = {}; const n = 16;
+    for (let i = 0; i < n; i++) {
+      const fr = E3.ANIM.frame(R, clip, clip.dur * i / n, tmp); const s = fr.sol, SK = E3.SK;
+      [SK.IX.pelvis, SK.IX.chest, SK.IX.shL, SK.IX.shR, SK.IX.elL, SK.IX.elR, SK.IX.wrL, SK.IX.wrR, SK.IX.hipL, SK.IX.hipR, SK.IX.knL, SK.IX.knR, SK.IX.anL, SK.IX.anR].forEach((j) => pts.push(s.P[j]));
+      pts.push(SK.at(s, 'head', [0, 176, 0]), SK.at(s, 'head', [0, 160, 10]), SK.at(s, 'head', [0, 165, -10]));
+      for (const k of ['L', 'R']) { if (s.hand[k]) pts.push(V.add(s.hand[k].c, V.mul(s.hand[k].F, 4))); if (s.foot[k]) { pts.push(s.foot[k].ball); pts.push(V.add(s.foot[k].A, V.sub(s.foot[k].A, s.foot[k].ball))); } }
+      for (const it of fr.items) if (it.prop && (it.prop.hand || it.prop.hands)) { const c = [it.m[12], it.m[13], it.m[14]]; const ax = [it.m[0], it.m[1], it.m[2]]; pts.push(V.madd(c, ax, 14), V.madd(c, ax, -14)); }
+    }
+    return pts;
+  }
+
+  // ---------- style ----------
+  const CSS = `
+.e3v{position:relative;border-radius:22px;overflow:hidden;background:#050608;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:pan-y;isolation:isolate}
+.e3v-stage{position:absolute;inset:0;touch-action:pan-y}
+.e3v-stage canvas{width:100%;height:100%;display:block}
+.e3v-load{position:absolute;inset:0;pointer-events:none;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;color:#A3AAB8;font:600 13px -apple-system,system-ui,sans-serif;transition:opacity .4s}
+.e3v-load i{width:26px;height:26px;border-radius:50%;border:2.5px solid rgba(255,255,255,.12);border-top-color:#4D7CFF;animation:e3spin .8s linear infinite}
+@keyframes e3spin{to{transform:rotate(360deg)}}
+.e3v-top{position:absolute;left:10px;right:10px;top:10px;display:flex;justify-content:space-between;align-items:flex-start;gap:8px;pointer-events:none}
+.e3v-views{display:flex;gap:2px;padding:3px;border-radius:12px;background:rgba(16,18,23,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);pointer-events:auto;border:1px solid rgba(255,255,255,.07)}
+.e3v-views button{border:0;background:transparent;color:#A3AAB8;font:600 12px -apple-system,system-ui,sans-serif;padding:6px 9px;border-radius:9px;cursor:pointer}
+.e3v-views button.on{background:rgba(255,255,255,.12);color:#F4F5F8}
+.e3v-legend{display:flex;flex-direction:column;gap:4px;font:600 11px -apple-system,system-ui,sans-serif;color:#A3AAB8;padding:7px 9px;border-radius:12px;background:rgba(16,18,23,.6);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.06)}
+.e3v-legend span{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.e3v-legend b{width:9px;height:9px;border-radius:3px;display:inline-block}
+.e3v-bot{position:absolute;left:10px;right:10px;bottom:10px;display:flex;flex-direction:column;gap:8px;pointer-events:none}
+.e3v-cue{align-self:center;max-width:100%;text-align:center;color:#F4F5F8;font:600 14px/1.3 -apple-system,system-ui,sans-serif;padding:8px 13px;border-radius:14px;background:rgba(16,18,23,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.07);transition:opacity .25s,transform .25s}
+.e3v-cue.fade{opacity:0;transform:translateY(4px)}
+.e3v-row{display:flex;align-items:center;gap:8px;pointer-events:auto}
+.e3v-btn{flex:none;width:36px;height:36px;border-radius:12px;border:1px solid rgba(255,255,255,.08);background:rgba(16,18,23,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:#F4F5F8;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+.e3v-btn svg{width:17px;height:17px}
+.e3v-btn.txt{width:auto;padding:0 10px;font:700 12px -apple-system,system-ui,sans-serif}
+.e3v-btn.off{color:#6C7382}
+.e3v-tl{touch-action:none;flex:1;height:36px;border-radius:12px;background:rgba(16,18,23,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.07);position:relative;overflow:hidden;cursor:pointer}
+.e3v-tl .seg{position:absolute;top:13px;height:10px;border-radius:5px}
+.e3v-tl .ph{position:absolute;top:7px;bottom:7px;width:3px;border-radius:2px;background:#fff;box-shadow:0 0 8px rgba(255,255,255,.6);transform:translateX(-1.5px)}
+.e3v-hint{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);color:#F4F5F8;font:600 12px -apple-system,system-ui,sans-serif;padding:7px 11px;border-radius:12px;background:rgba(16,18,23,.6);pointer-events:none;transition:opacity .6s;display:flex;gap:6px;align-items:center}
+`;
+  let cssDone = false;
+  function injectCSS() { if (cssDone) return; cssDone = true; const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st); }
+  const ICON = {
+    play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>',
+    pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="5.5" y="4" width="4.5" height="16" rx="1.4"/><rect x="14" y="4" width="4.5" height="16" rx="1.4"/></svg>',
+    mus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 15c2-6 5-9 9-9 3 0 5 2 5 4s-2 3-4 3c-1.5 0-2.5-1-2.5-1"/><path d="M5 15c1 3 4 5 8 5 3 0 5-1 6-3"/></svg>',
+    rot: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></svg>'
+  };
+  // ---------- przeglądarka ----------
+  function Viewer(el, opt) {
+    injectCSS(); opt = opt || {};
+    this.el = el; this.opt = opt; el.classList.add('e3v');
+    el.innerHTML = `<div class="e3v-stage"></div><div class="e3v-load"><i></i><span>Przygotowuję model 3D…</span></div>
+      <div class="e3v-top"><div class="e3v-views"><button data-v="def" class="on">Skos</button><button data-v="front">Przód</button><button data-v="side">Bok</button><button data-v="back">Tył</button></div>
+      <div class="e3v-legend"></div></div>
+      <div class="e3v-hint" style="opacity:0">${ICON.rot.replace('<svg', '<svg width="15" height="15"')}Przeciągnij, aby obrócić</div>
+      <div class="e3v-bot"><div class="e3v-cue fade">&nbsp;</div>
+      <div class="e3v-row"><button class="e3v-btn" data-a="play" aria-label="Odtwarzaj">${ICON.pause}</button><div class="e3v-tl"></div>
+      <button class="e3v-btn txt" data-a="speed">1×</button><button class="e3v-btn" data-a="mus" aria-label="Mięśnie">${ICON.mus}</button></div></div>`;
+    this.stage = el.querySelector('.e3v-stage'); this.cueEl = el.querySelector('.e3v-cue'); this.tl = el.querySelector('.e3v-tl'); this.hint = el.querySelector('.e3v-hint');
+    this.playing = opt.autoplay !== false; this.speed = 1; this.hi = 1; this.t = 0; this.yaw = 30; this.pitch = 10; this.zoom = 1; this.view = 'def';
+    this.camA = null; this.scene = {}; this.visible = true; this.lastCue = '';
+    this._bind();
+    this.io = 'IntersectionObserver' in window ? new IntersectionObserver((en) => { this.visible = en[0].isIntersecting; if (this.visible) this._kick(); }) : null;
+    if (this.io) this.io.observe(el);
+    this.ro = 'ResizeObserver' in window ? new ResizeObserver(() => this._kick(true)) : null;
+    if (this.ro) this.ro.observe(el);
+    VIEWERS.add(this);
+  }
+  // obraz zastępczy (miniatura), widoczny gdy wspólny canvas jest w innej przeglądarce
+  Viewer.prototype.poster = function (url) { this.stage.style.backgroundImage = url ? `url("${url}")` : ''; };
+  Viewer.prototype.owns = function () { return !!(R && R.canvas.parentNode === this.stage); };
+  // przejęcie wspólnego canvasu (np. po zamknięciu arkusza nad treningiem)
+  Viewer.prototype.activate = function () {
+    if (!this.ex) return Promise.resolve();
+    if (this.owns()) { ACTIVE = this; this._kick(true); return Promise.resolve(); }
+    return this.set(this.ex, true);
+  };
+  Viewer.prototype.destroy = function () {
+    if (this.io) this.io.disconnect(); if (this.ro) this.ro.disconnect();
+    if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; this.clip = null;
+    VIEWERS.delete(this); this.dead = true;
+    if (R && R.canvas.parentNode === this.stage) this.stage.removeChild(R.canvas);
+    if (ACTIVE === this) ACTIVE = null;
+  };
+  Viewer.prototype._bind = function () {
+    const el = this.el;
+    el.querySelectorAll('.e3v-views button').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); this.setView(b.dataset.v); }));
+    el.querySelector('[data-a=play]').addEventListener('click', (e) => { e.stopPropagation(); this.toggle(); });
+    el.querySelector('[data-a=speed]').addEventListener('click', (e) => { e.stopPropagation(); this.speed = this.speed === 1 ? 0.5 : (this.speed === 0.5 ? 0.25 : 1); e.currentTarget.textContent = this.speed === 1 ? '1×' : (this.speed === 0.5 ? '½×' : '¼×'); this._kick(); });
+    el.querySelector('[data-a=mus]').addEventListener('click', (e) => { e.stopPropagation(); this.hi = this.hi ? 0 : 1; e.currentTarget.classList.toggle('off', !this.hi); this._kick(); });
+    this.tl.addEventListener('pointerdown', (e) => { e.stopPropagation(); this._seek(e); this.tl.setPointerCapture(e.pointerId); this.seeking = true; });
+    this.tl.addEventListener('pointermove', (e) => { if (this.seeking) this._seek(e); });
+    const stopSeek = () => { if (this.seeking) { this.seeking = false; this._kick(); } };
+    this.tl.addEventListener('pointerup', stopSeek); this.tl.addEventListener('pointercancel', stopSeek); this.tl.addEventListener('lostpointercapture', stopSeek);
+    // obracanie i przybliżanie
+    const pts = new Map(); let last = null, pinch0 = null, tap = 0;
+    this.stage.addEventListener('pointerdown', (e) => {
+      pts.set(e.pointerId, [e.clientX, e.clientY]); this.stage.setPointerCapture(e.pointerId);
+      if (pts.size === 1) { last = [e.clientX, e.clientY]; const now = Date.now(); if (now - tap < 300) this.setView(this.view); tap = now; }
+      if (pts.size === 2) { const a = [...pts.values()]; pinch0 = { d: Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]), z: this.zoom }; }
+      this.dragging = true; this._hideHint();
+    });
+    this.stage.addEventListener('pointermove', (e) => {
+      if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pts.size === 2 && pinch0) { const a = [...pts.values()]; const d = Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]); this.zoom = Math.max(0.55, Math.min(1.8, pinch0.z * pinch0.d / Math.max(1, d))); this.camA = null; this._kick(); return; }
+      if (last) { const dx = e.clientX - last[0], dy = e.clientY - last[1]; last = [e.clientX, e.clientY]; this.yaw -= dx * 0.45; if (e.pointerType === 'mouse') this.pitch = Math.max(-12, Math.min(75, this.pitch + dy * 0.3)); this.camA = null; this._setOn(null); this._kick(); }
+    });
+    const up = (e) => { pts.delete(e.pointerId); if (pts.size < 2) pinch0 = null; if (pts.size === 1) last = [...pts.values()][0].slice(); if (!pts.size) { last = null; this.dragging = false; this._kick(); } };
+    this.stage.addEventListener('pointerup', up); this.stage.addEventListener('pointercancel', up);
+    this.stage.addEventListener('wheel', (e) => { e.preventDefault(); this.zoom = Math.max(0.55, Math.min(1.8, this.zoom * Math.exp(e.deltaY * 0.0012))); this._kick(); }, { passive: false });
+  };
+  Viewer.prototype._hideHint = function () { if (this.hint.style.opacity !== '0') this.hint.style.opacity = '0'; try { localStorage.setItem('e3hint', '1'); } catch (e) { } };
+  Viewer.prototype._setOn = function (v) { this.el.querySelectorAll('.e3v-views button').forEach((b) => b.classList.toggle('on', b.dataset.v === v)); };
+  Viewer.prototype.setView = function (v) {
+    const c = (this.ex && this.ex.spec.cam) || {}; const dy = c.yaw == null ? 30 : c.yaw;
+    const side = Math.abs(dy) > 90 ? (dy > 0 ? 90 : -90) : (dy >= 0 ? 90 : -90);
+    const tgtYaw = v === 'front' ? 0 : v === 'side' ? side : v === 'back' ? 180 : dy;
+    const tgtPitch = v === 'def' ? (c.pitch == null ? 10 : c.pitch) : 6;
+    // najkrótsza droga obrotu
+    let y0 = this.yaw; let d = ((tgtYaw - y0) % 360 + 540) % 360 - 180;
+    this.camA = { y0, y1: y0 + d, p0: this.pitch, p1: tgtPitch, z0: this.zoom, t: 0 };
+    this.view = v; this._setOn(v); this._kick();
+  };
+  Viewer.prototype.toggle = function (on) {
+    this.playing = on == null ? !this.playing : on;
+    this.el.querySelector('[data-a=play]').innerHTML = this.playing ? ICON.pause : ICON.play; this._kick();
+  };
+  Viewer.prototype._seek = function (e) {
+    const r = this.tl.getBoundingClientRect(); const u = Math.max(0, Math.min(0.999, (e.clientX - r.left) / r.width));
+    this.t = u * this.clip.dur; this._kick();
+  };
+  // ex: {spec, mus, col}
+  Viewer.prototype.set = function (ex, keep) {
+    const same = this.ex === ex && this.clip; this.ex = ex; if (!keep || !same) this.t = 0;
+    const tok = this.tok = (this.tok || 0) + 1;
+    const ld = this.el.querySelector('.e3v-load');
+    return E3.ready().then((R) => {
+      if (tok !== this.tok || this.dead) return;
+      this.R = R; ACTIVE = this;
+      if (R.canvas.parentNode !== this.stage) { const prev = [...VIEWERS].find((v) => v !== this && v.stage === R.canvas.parentNode); if (prev) prev._release(); this.stage.appendChild(R.canvas); }
+      this.camS = null;
+      if (same && keep) { this._kick(true); return; }
+      this.clip = E3.ANIM.compile(ex.spec, ex.mus);
+      this.pts = clipPoints(this.clip);
+      const c = ex.spec.cam || {}; this.yaw = c.yaw == null ? 30 : c.yaw; this.pitch = c.pitch == null ? 10 : c.pitch; this.zoom = 1; this.view = 'def'; this._setOn('def');
+      const col = ex.col || '#4D7CFF';
+      this.colors = { cp: lin(col), ct: lin('#2EC5FF') };
+      this._legend(ex.mus, col); this._timeline();
+      ld.style.opacity = '0';
+      let seen = false; try { seen = !!localStorage.getItem('e3hint'); } catch (e) { }
+      if (!seen) { this.hint.style.opacity = '1'; setTimeout(() => this._hideHint(), 3500); }
+      this._kick(true);
+    }).catch((err) => {
+      if (tok !== this.tok) return;
+      ld.style.opacity = '1'; ld.innerHTML = `<span style="max-width:240px;text-align:center;line-height:1.4">Animacja 3D jest niedostępna na tym urządzeniu.<br><small style="font-weight:500;opacity:.8">Opis techniki znajdziesz poniżej.</small></span>`;
+      this.failed = true; if (window.console) console.warn('E3', err && err.message);
+    });
+  };
+  Viewer.prototype._release = function () { if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; };
+  Viewer.prototype._legend = function (m, col) {
+    const L = this.el.querySelector('.e3v-legend'); const a = [];
+    if (m && m.p) a.push(`<span><b style="background:${col}"></b>Główne</span>`);
+    if (m && m.s) a.push(`<span><b style="background:color-mix(in srgb, ${col} 50%, #737985)"></b>Pomocnicze</span>`);
+    if (m && m.st) a.push(`<span><b style="background:repeating-linear-gradient(135deg,#2EC5FF 0 2px,#0c4a63 2px 4px)"></b>Rozciągane</span>`);
+    L.innerHTML = a.join(''); L.style.display = a.length ? '' : 'none';
+  };
+  Viewer.prototype._timeline = function () {
+    const c = this.clip, T = c.dur; const h = [];
+    const seg = (t0, d, bg) => `<div class="seg" style="left:calc(10px + (100% - 20px) * ${(t0 / T).toFixed(4)});width:calc((100% - 20px) * ${(d / T).toFixed(4)} - 3px);background:${bg}"></div>`;
+    for (const mv of c.moves) {
+      const k0 = c.keys[mv.a], k1 = c.keys[mv.b];
+      if (mv.hold > 0) h.push(seg(mv.t0, mv.hold, 'rgba(255,255,255,.2)'));
+      const up = (k1.ef || 0) > (k0.ef || 0);
+      h.push(seg(mv.t0 + mv.hold, mv.D, up ? (this.ex.col || '#4D7CFF') : 'rgba(255,255,255,.5)'));
+    }
+    h.push('<div class="ph"></div>');
+    this.tl.innerHTML = h.join(''); this.phEl = this.tl.querySelector('.ph');
+  };
+  Viewer.prototype._kick = function (resize) {
+    if (resize) this.needResize = true;
+    if (!this.clip || this.raf) return;
+    this.prevT = performance.now();
+    this.raf = requestAnimationFrame((ts) => this._loop(ts));
+  };
+  Viewer.prototype._loop = function (ts) {
+    this.raf = 0;
+    if (!this.clip || !this.R || this.R.canvas.parentNode !== this.stage || this.dead) return;
+    if (this.R.lost) return;
+    const dt = Math.min(0.1, (ts - (this.prevT || ts)) / 1000); this.prevT = ts;
+    if (this.playing && !this.seeking) this.t = (this.t + dt * this.speed) % this.clip.dur;
+    if (this.camA) { const a = this.camA; a.t = Math.min(1, a.t + dt / 0.55); const e = E3.ease.io(a.t); this.yaw = a.y0 + (a.y1 - a.y0) * e; this.pitch = a.p0 + (a.p1 - a.p0) * e; this.zoom = a.z0 + (1 - a.z0) * e; if (a.t >= 1) this.camA = null; }
+    this.draw();
+    if (this.visible && !document.hidden && (this.playing || this.camA || this.dragging)) this.raf = requestAnimationFrame((t2) => this._loop(t2));
+  };
+  Viewer.prototype.draw = function () {
+    const R = this.R, cv = R.canvas; const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.max(1, Math.round(this.stage.clientWidth * dpr)), h = Math.max(1, Math.round(this.stage.clientHeight * dpr));
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    const fr = E3.ANIM.frame(R, this.clip, this.t, this.scene);
+    const fv = 30, asp = w / h;
+    // kadr: dopasowanie do obecnego kierunku (płynnie)
+    const F = fit(this.pts, this.yaw, this.pitch, fv, asp, 0.1);
+    const topPad = 0.1, botPad = 0.2; // miejsce na nakładki
+    const { f, u } = camBasis(this.yaw, this.pitch);
+    const dist = F.dist * (1 + topPad * 0.5 + botPad * 0.5) * this.zoom;
+    const tgt = V.add(F.tgt, V.mul(u, -dist * Math.tan(fv / 2 * D2R) * (botPad - topPad) * 0.9));
+    if (!this.camS) this.camS = { tgt, dist };
+    const k = this.dragging || this.camA ? 1 : 0.15; this.camS.tgt = V.lerp(this.camS.tgt, tgt, k); this.camS.dist += (dist - this.camS.dist) * k;
+    const eye = V.add(this.camS.tgt, V.mul(f, this.camS.dist));
+    const sc = fr;
+    sc.cp = this.colors.cp; sc.cs = this.colors.cp; sc.ct = this.colors.ct; sc.time = this.t; sc.pulse = fr.ef || 0; sc.hi = this.hi;
+    const bc = E3.V.mul(E3.V.add(this.pts.reduce((a, p) => [Math.min(a[0], p[0]), Math.min(a[1], p[1]), Math.min(a[2], p[2])], [1e9, 1e9, 1e9]), this.pts.reduce((a, p) => [Math.max(a[0], p[0]), Math.max(a[1], p[1]), Math.max(a[2], p[2])], [-1e9, -1e9, -1e9])), 0.5);
+    sc.center = [bc[0], 0, bc[2]]; sc.radius = Math.max(90, F.dist * 0.45);
+    R.render(sc, { eye, target: this.camS.tgt, fov: fv }, w, h);
+    if (fr.cue !== this.lastCue) { this.lastCue = fr.cue; const c = this.cueEl; c.classList.add('fade'); clearTimeout(this.cueT); this.cueT = setTimeout(() => { c.textContent = fr.cue || ''; c.classList.toggle('fade', !fr.cue); }, 180); }
+    if (this.phEl) this.phEl.style.left = `calc(10px + (100% - 20px) * ${this.t / this.clip.dur})`;
+  };
+  // miniatura (statyczna klatka) do <canvas>
+  E3.thumb = function (ex, canvas, opt) {
+    opt = opt || {};
+    return E3.ready().then((R) => {
+      if (R.lost) throw new Error('context lost');
+      const clip = E3.ANIM.compile(ex.spec, ex.mus); const pts = clipPoints(clip);
+      const w = canvas.width, h = canvas.height; const c = ex.spec.cam || {};
+      const yaw = opt.yaw != null ? opt.yaw : (c.yaw == null ? 30 : c.yaw), pitch = opt.pitch != null ? opt.pitch : (c.pitch == null ? 10 : c.pitch);
+      const F = fit(pts, yaw, pitch, 30, w / h, 0.06); const { f } = camBasis(yaw, pitch);
+      let t = opt.t; if (t == null) { let T = 0, best = 0, bt = 0; for (const mv of clip.moves) { const k = clip.keys[mv.b]; if ((k.ef || 0) >= best) { best = k.ef || 0; bt = T + mv.hold + mv.D; } T += mv.hold + mv.D; } t = bt + 0.01; }
+      const fr = E3.ANIM.frame(R, clip, t, {});
+      const col = ex.col || '#4D7CFF';
+      fr.cp = lin(col); fr.cs = fr.cp; fr.ct = lin('#2EC5FF'); fr.time = 0.3; fr.pulse = 0.5; fr.hi = 1;
+      let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9]; for (const p of pts) for (let i = 0; i < 3; i++) { mn[i] = Math.min(mn[i], p[i]); mx[i] = Math.max(mx[i], p[i]); }
+      fr.center = [(mn[0] + mx[0]) / 2, 0, (mn[2] + mx[2]) / 2]; fr.radius = Math.max(90, F.dist * 0.45);
+      R.snapshot(fr, { eye: V.add(F.tgt, V.mul(f, F.dist)), target: F.tgt, fov: 30 }, w, h, canvas.getContext('2d'));
+    });
+  };
+  E3.Viewer = Viewer;
+  E3.fit = fit;
+})();

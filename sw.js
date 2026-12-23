@@ -1,14 +1,15 @@
-// Działanie offline: pliki aplikacji w pamięci telefonu. Wersja 4.0 (89bb7f48fd)
-const CACHE = 'trening-v5-89bb7f48fd';
-const FILES = ["./","./index.html","./app.css?v=89bb7f48fd","./data.js?v=89bb7f48fd","./app.js?v=89bb7f48fd","./manifest.webmanifest","./icon-180.png","./icon-192.png","./icon-512.png"];
-self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
-self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
+// Działanie offline: pliki aplikacji w pamięci telefonu. Wersja 5.0 (fbcca7ddb7)
+const CACHE = 'trening-v6-fbcca7ddb7';
+const FILES = ["./","./index.html","./app.css?v=fbcca7ddb7","./data.js?v=fbcca7ddb7","./xs.js?v=4471899ed0","./engine.js?v=4471899ed0","./body.bin?v=4471899ed0","./app.js?v=fbcca7ddb7","./manifest.webmanifest","./icon-180.png","./icon-192.png","./icon-512.png"];
+self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())); });
+self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('trening-') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  // najpierw pamięć telefonu — aplikacja startuje od razu, także przy słabym zasięgu
   if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).then((res) => { const cp = res.clone(); caches.open(CACHE).then((c) => c.put('./index.html', cp)); return res; }).catch(() => caches.match('./index.html')));
+    e.respondWith(caches.open(CACHE).then((c) => c.match('./index.html')).then((r) => r || fetch(req)));
     return;
   }
-  e.respondWith(caches.match(req).then((r) => r || fetch(req).then((res) => { if (res.ok) { const cp = res.clone(); caches.open(CACHE).then((c) => c.put(req, cp)); } return res; })));
+  e.respondWith(caches.open(CACHE).then((c) => c.match(req).then((r) => r || fetch(req).then((res) => { if (res.ok) c.put(req, res.clone()); return res; }))));
 });
