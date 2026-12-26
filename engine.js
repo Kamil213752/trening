@@ -148,7 +148,7 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
   ];
   const NJ = J.length, IX = {}; J.forEach((j, i) => { IX[j[0]] = i; });
   const REST = J.map((j) => j[2]);
-  const GRIP_F = 10.81, GRIP_N = 1.78, PALM_F = 7.0, PALM_N = 6.2; // PALM: punkt styku dłoni z podłożem (skóra wnętrza dłoni u nasady palców) // chwyt pięści i środek dłoni względem nadgarstka (z siatki)
+  const GRIP_F = 10.51, GRIP_N = 2.71, PALM_F = 7.0, PALM_N = 6.2; // PALM: punkt styku dłoni z podłożem (skóra wnętrza dłoni u nasady palców) // chwyt pięści i środek dłoni względem nadgarstka (z siatki)
   const HAND0 = {"L": {"F": [0.4307, -0.472, 0.7692], "N": [-0.7478, -0.6638, 0.0113]}, "R": {"F": [-0.4307, -0.472, 0.7692], "N": [0.7478, -0.6638, 0.0113]}};
   const BALL = { L: [20.57, 1, 15.79], R: [-20.57, 1, 15.79] };
   const LIMB = {};
@@ -815,8 +815,8 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
   const { V, Q, M } = E3;
   // materiał: kolor rgb + rodzaj w kanale alfa: 0 malowany, 0.33 guma/tapicerka, 0.66 tworzywo, 1 metal (chrom)
   const C = {
-    frame: [0.17, 0.18, 0.205, 0], frameL: [0.3, 0.31, 0.34, 0], pad: [0.09, 0.09, 0.1, 0.33], rubber: [0.06, 0.06, 0.065, 0.33],
-    chrome: [0.8, 0.82, 0.85, 1], steel: [0.62, 0.64, 0.68, 1], plate: [0.12, 0.12, 0.13, 0.33], mat: [0.15, 0.2, 0.32, 0.33],
+    frame: [0.2, 0.205, 0.22, 0], frameL: [0.44, 0.45, 0.48, 0], pad: [0.09, 0.09, 0.1, 0.33], rubber: [0.06, 0.06, 0.065, 0.33],
+    chrome: [0.8, 0.82, 0.85, 1], steel: [0.62, 0.64, 0.68, 1], plate: [0.13, 0.13, 0.14, 0.5], mat: [0.15, 0.2, 0.32, 0.33],
     wood: [0.55, 0.42, 0.3, 0.66], wall: [0.2, 0.21, 0.24, 0.66], white: [0.85, 0.86, 0.88, 0.66], cable: [0.08, 0.08, 0.09, 0.66],
     band: [0.86, 0.33, 0.25, 0.66], bandG: [0.3, 0.7, 0.45, 0.66], ball: [0.32, 0.46, 0.78, 0.66], accent: [0.85, 0.55, 0.2, 0], red: [0.75, 0.2, 0.2, 0.33]
   };
@@ -1099,6 +1099,36 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
     return g;
   });
   // ---------- ławka skośna ujemna (głowa niżej): o.ang w dół ----------
+  addM('rowbench', function () { // ławka wyciągu dolnego: długie siedzisko i dwie płyty pod stopy
+    const g = new Geo();
+    padAt(g, [0, 38, 2], [30, 8, 62], null); box(g, [0, 20, -16], [8, 30, 8]); box(g, [0, 20, 22], [8, 30, 8]); box(g, [0, 5, 48], [9, 8, 142]);
+    box(g, [0, 2.5, -20], [54, 5, 8], C.frame, 1.2); foot(g, -25, -20); foot(g, 25, -20);
+    for (const s of [-1, 1]) { boxAt(g, [s * 14, 18, 67.5], [15, 30, 3], C.frameL, rx(-12), 1.2); boxAt(g, [s * 14, 18, 66], [13, 27, 1.4], C.rubber, rx(-12), 0.5); tube(g, [s * 4, 6, 70], [s * 14, 14, 69], 2.2); }
+    return g;
+  });
+  addM('mtower', function (o) { // rama maszyny ze stosem ciężarków
+    const g = new Geo(), w = o.w || 80, h = o.h || 170;
+    for (const s of [-1, 1]) { box(g, [s * w / 2, h / 2, 0], [7, h, 8]); box(g, [s * w / 2, 2.5, 0], [9, 5, 46], C.frame, 1.2); foot(g, s * w / 2, -20); foot(g, s * w / 2, 20); }
+    box(g, [0, h - 4, 0], [w, 8, 8]); box(g, [0, 5, 0], [w, 7, 7]); stack(g, [0, 0, 0], 12, 22);
+    return g;
+  });
+  addM('roman', function () { // ławka rzymska 45°
+    const g = new Geo(); const q = rx(45); // poduszka równoległa do nóg
+    for (const x of [-9, 9]) padAt(g, [x * 1.05, 69, 6], [15, 8, 26], rx(-45), C.pad);
+    tube(g, [0, 8, -66], [0, 64, 0], 3.2); tube(g, [0, 64, 0], [0, 4, 34], 3); box(g, [0, 3, -14], [7, 6, 128]);
+    for (const z of [-74, 46]) { box(g, [0, 2.5, z], [56, 5, 7], C.frame, 1.2); foot(g, -26, z); foot(g, 26, z); }
+    for (const s of [-1, 1]) { cylAB(g, [s * 3, 20, -73], [s * 24, 20, -73], 4.6, C.pad, 18, 2); }
+    tube(g, [0, 8, -66], [0, 20, -73], 2.4); padAt(g, [0, 4, -58], [46, 3, 26], rx(-45), C.rubber);
+    return g;
+  });
+  addM('captain', function () { // poręcze z oparciem do unoszenia kolan
+    const g = new Geo();
+    padAt(g, [0, 134, -15.5], [28, 58, 7], rx(0), C.pad); box(g, [0, 100, -24], [10, 200, 8]);
+    for (const s of [-1, 1]) { padAt(g, [s * 25, 109, 10], [12, 7, 34], rx(0), C.pad); tube(g, [s * 25, 103, -20], [s * 25, 103, 26], 2.4); tube(g, [s * 25, 103, -20], [0, 103, -24], 2.4); cylAB(g, [s * 25, 104, 30], [s * 25, 126, 30], 1.9, C.rubber, 14, 0.6);
+      tube(g, [s * 25, 103, 26], [s * 25, 104, 30], 2.2); box(g, [s * 30, 3, 4], [7, 6, 80], C.frame, 1.2); tube(g, [s * 30, 4, -30], [s * 25, 103, -18], 2.6); foot(g, s * 30, -30); foot(g, s * 30, 38); }
+    box(g, [0, 3, -28], [66, 6, 7], C.frame, 1.2);
+    return g;
+  });
   addM('decline', function (o) {
     const g = new Geo(), ang = o.ang == null ? 20 : o.ang;
     const L = 120, c = [0, 46 - 4.5, 0];
@@ -1333,7 +1363,7 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
   });
   // ---------- drobne akcesoria i otoczenie ----------
   addM('box', function (o) { const g = new Geo(), s = o.s || [50, o.h || 30, 40]; box(g, [0, s[1] / 2, 0], s, o.col || C.wood, 1.2); return g; });
-  addM('step', function (o) { const g = new Geo(), h = o.h || 15; box(g, [0, h / 2, 0], [o.w || 80, h, o.d || 32], C.frameL, 1.5); box(g, [0, h - 0.6, 0], [(o.w || 80) - 4, 1.2, (o.d || 32) - 4], C.rubber, 0.4); return g; });
+  addM('step', function (o) { const g = new Geo(), h = o.h || 15; box(g, [0, h / 2, 0], [o.w || 80, h, o.d || 32], C.frame, 1.5); box(g, [0, h - 0.2, 0], [(o.w || 80) - 4, 1.2, (o.d || 32) - 4], C.rubber, 0.4); return g; });
   addM('chair', function (o) { // krzesło: siedzisko (0, 46, 0), oparcie z tyłu (-Z)
     const g = new Geo(), sh = o.sh || 46; box(g, [0, sh - 2, 0], [44, 4, 42], C.wood, 1); box(g, [0, sh + 22, -20], [42, 34, 3], C.wood, 1);
     for (const x of [-19, 19]) for (const z of [-18, 18]) tube(g, [x, 0, z], [x, sh - 4, z], 1.4, C.frame);
@@ -1404,11 +1434,11 @@ vec3 bgCol(vec2 fc) {
   vec2 uv = fc / uRes;
   vec3 c = mix(uBgB, uBgT, smoothstep(0.0, 1.0, uv.y));
   float v = length((uv - vec2(0.5, 0.58)) * vec2(uRes.x / uRes.y, 1.0));
-  c *= 1.0 - 0.5 * smoothstep(0.25, 1.15, v);
+  c += uBgT * 0.55 * exp(-v * v * 5.0); c *= 1.0 - 0.38 * smoothstep(0.35, 1.2, v);
   return c;
 }
 vec3 envCol(vec3 d) {
-  vec3 c = mix(vec3(0.012, 0.013, 0.017), vec3(0.13, 0.14, 0.17), smoothstep(-0.25, 0.9, d.y));
+  vec3 c = mix(vec3(0.05, 0.047, 0.045), vec3(0.24, 0.25, 0.28), smoothstep(-0.3, 0.9, d.y));
   c += vec3(2.4, 2.35, 2.25) * pow(max(dot(d, normalize(vec3(0.35, 0.85, 0.4))), 0.0), 28.0);
   c += vec3(0.45, 0.55, 0.85) * pow(max(dot(d, normalize(vec3(-0.65, 0.35, -0.65))), 0.0), 10.0);
   c += vec3(0.7, 0.7, 0.75) * smoothstep(0.82, 0.86, abs(d.x)) * smoothstep(-0.1, 0.3, d.y) * 0.35;
@@ -1432,7 +1462,7 @@ vec3 lit(vec3 W, vec3 N, vec3 alb, float rough, float metal, float wrap, float s
     col += vec3(0.5, 0.6, 0.9) * 0.5 * dif * NL; }
   { vec3 L = normalize(vec3(0.15, 0.5, -0.85)); vec3 H = normalize(L + Vv); float NL = max(dot(N, L), 0.0);
     col += vec3(0.75, 0.82, 1.0) * 1.1 * (dif * NL * 0.55 + F0 * pow(max(dot(N, H), 0.0), shp * 0.5) * sps); }
-  vec3 hemi = mix(vec3(0.07, 0.065, 0.06), vec3(0.26, 0.28, 0.34), N.y * 0.5 + 0.5);
+  vec3 hemi = mix(vec3(0.17, 0.155, 0.145), vec3(0.36, 0.38, 0.43), N.y * 0.5 + 0.5);
   col += dif * hemi * ao;
   vec3 R = reflect(-Vv, N);
   vec3 Fr = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - NV, 5.0);
@@ -1442,9 +1472,9 @@ vec3 lit(vec3 W, vec3 N, vec3 alb, float rough, float metal, float wrap, float s
 }`;
   const VS_BODY = `#version 300 es
 precision highp float;
-layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec4 aJ; layout(location=3) in vec4 aW; layout(location=4) in vec4 aM; layout(location=5) in float aG;
+layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec4 aJ; layout(location=3) in vec4 aW; layout(location=4) in vec4 aM; layout(location=5) in float aG; layout(location=6) in float aCv;
 uniform mat4 uB[21]; uniform mat4 uVP; uniform vec2 uHand; uniform vec3 uA[48]; uniform vec4 uSJ[6]; uniform vec4 uSN[6]; uniform vec4 uQ[21]; uniform vec4 uD[21]; uniform float uDQ;
-out vec3 vW; out vec3 vN; out vec3 vAct; out vec3 vR; out float vE; out float vG; out vec2 vDbg;
+out vec3 vW; out vec3 vN; out vec3 vAct; out vec3 vR; out float vE; out float vG; out vec2 vDbg; out float vCv; out vec3 vRN;
 float bw(float b) { return (abs(aJ.x - b) < 0.5 ? aW.x : 0.0) + (abs(aJ.y - b) < 0.5 ? aW.y : 0.0) + (abs(aJ.z - b) < 0.5 ? aW.z : 0.0) + (abs(aJ.w - b) < 0.5 ? aW.w : 0.0); }
 // miękki kontakt w zgięciach (jak E3.SK.softFix)
 void soft(int i, float wa, float wb, inout vec3 p, inout vec3 n) {
@@ -1456,7 +1486,7 @@ void soft(int i, float wa, float wb, inout vec3 p, inout vec3 n) {
 }
 void main() {
   mat4 m = uB[int(aJ.x + 0.5)] * aW.x + uB[int(aJ.y + 0.5)] * aW.y + uB[int(aJ.z + 0.5)] * aW.z + uB[int(aJ.w + 0.5)] * aW.w;
-  vG = aG;
+  vG = aG; vCv = aCv; vRN = aN;
   vec4 w = m * vec4(aP, 1.0);
   vec3 p = w.xyz, nn = mat3(m) * aN;
   { // mieszanie kwaternionów dualnych: bez "zapadania się" bioder i barków przy dużych zgięciach
@@ -1474,7 +1504,7 @@ void main() {
   soft(2, bw(13.0), bw(14.0), p, nn); soft(3, bw(16.0), bw(17.0), p, nn);
   soft(4, bw(6.0), bw(7.0), p, nn); soft(5, bw(10.0), bw(11.0), p, nn);
   w = vec4(p, 1.0);
-  vW = p; vN = nn; vR = aP;
+  vW = p; vN = nn; vR = aP; { float sh = smoothstep(56.0, 58.0, aP.y) * (1.0 - smoothstep(97.0, 98.0, aP.y)) * step(abs(aP.x), 24.0); p += nn * sh * mix(1.0, 0.35, smoothstep(80.0, 95.0, aP.y)); w = vec4(p, 1.0); vW = p; }
   int i0 = int(aM.x + 0.5), i1 = int(aM.z + 0.5);
   vAct = uA[i0] * aM.y + uA[i1] * aM.w;
   vE = aM.y; vDbg = vec2(aM.x, aM.y);
@@ -1483,24 +1513,92 @@ void main() {
 }`;
   const FS_BODY = `#version 300 es
 ${COMMON}
-in vec3 vW; in vec3 vN; in vec3 vAct; in vec3 vR; in float vE; in float vG; in vec2 vDbg;
+in vec3 vW; in vec3 vN; in vec3 vAct; in vec3 vR; in float vE; in float vG; in vec2 vDbg; in float vCv; in vec3 vRN;
 uniform float uDebug;
 uniform vec3 uSkin; uniform vec3 uCp; uniform vec3 uCs; uniform vec3 uCt; uniform float uTime; uniform float uPulse; uniform float uHi;
 out vec4 o;
+float h3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float ns(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y), mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }
+float el(vec2 p, vec2 c, vec2 r) { return length((p - c) / r); }
+vec3 bump(vec3 N, float hh, float k) { vec3 dx = dFdx(vW), dy = dFdy(vW); vec3 r1 = cross(dy, N), r2 = cross(N, dx); float det = dot(dx, r1); vec3 g = sign(det) * (dFdx(hh) * r1 + dFdy(hh) * r2); return normalize(abs(det) * N - k * g + 1e-9 * N); }
 void main() {
   vec3 N = normalize(vN); if (!gl_FrontFacing) N = -N;
-  vec3 a = uSkin;
-  float pri = clamp(vAct.x, 0.0, 1.0) * uHi, sec = clamp(vAct.y, 0.0, 1.0) * uHi, st = clamp(vAct.z, 0.0, 1.0) * uHi;
+  float ax = abs(vR.x); vec3 r0 = vR;
+  float px = length(fwidth(vR)); float det = 1.0 - smoothstep(0.35, 1.2, px); // drobne szczegóły gasną z odległością
+  // --- skóra
+  float n1 = ns(vR * 0.35), n2 = ns(vR * 1.7);
+  vec3 a = uSkin * (0.93 + 0.14 * n1) * (0.97 + 0.06 * n2 * det);
+  a = mix(a, a * vec3(1.05, 0.86, 0.8), 0.35 * smoothstep(0.45, 0.8, ns(vR * 0.12 + 4.0)));
+  float rough = 0.56, wrap = 0.34, cl = 0.0, skin = 1.0;
+  float cav = (vCv - 0.5) * 2.0; // + zagłębienie, - wypukłość
+  a *= mix(vec3(1.0), vec3(0.74, 0.56, 0.5), clamp(cav * 1.6, 0.0, 0.75));
+  a *= 1.0 + clamp(-cav, 0.0, 0.4) * 0.12;
+  bool head = r0.y > 148.0 && ax < 12.0;
+  if (head) {
+    vec2 f = vec2(ax, r0.y); float fr = smoothstep(8.0, 11.0, r0.z);
+    float lip = (1.0 - smoothstep(0.8, 1.05, el(f, vec2(0.0, 156.4), vec2(2.5, 0.95)))) * step(14.0, r0.z);
+    a = mix(a, uSkin * vec3(0.78, 0.5, 0.47), lip * 0.75);
+    float beard = smoothstep(1.0, 0.72, el(f, vec2(0.0, 153.6), vec2(7.6, 6.2))) * smoothstep(3.0, 6.0, r0.z) * smoothstep(149.8, 151.5, r0.y);
+    a = mix(a, a * vec3(0.72, 0.7, 0.72), beard * 0.5 * (1.0 - lip));
+    float eye = 1.0 - smoothstep(0.86, 1.02, el(f, vec2(3.25, 163.75), vec2(1.55, 0.62)));
+    eye *= fr;
+    float iris = 1.0 - smoothstep(0.52, 0.6, length(f - vec2(3.2, 163.75)));
+    float pup = 1.0 - smoothstep(0.22, 0.28, length(f - vec2(3.2, 163.75)));
+    vec3 ec = mix(vec3(0.62, 0.6, 0.58), vec3(0.09, 0.05, 0.03), iris); ec = mix(ec, vec3(0.005), pup);
+    float lash = (1.0 - smoothstep(0.95, 1.18, el(f, vec2(3.25, 163.85), vec2(1.75, 0.82)))) * fr;
+    a = mix(a, a * 0.35, lash * step(163.7, r0.y)); a = mix(a, ec, eye); rough = mix(rough, 0.16, eye);
+    float bl = 165.55 + 0.35 * sin(clamp((ax - 1.3) / 4.2, 0.0, 1.0) * 2.6);
+    float brow = smoothstep(0.62, 0.3, abs(r0.y - bl) * mix(1.0, 1.7, smoothstep(3.0, 5.6, ax))) * smoothstep(1.1, 1.8, ax) * (1.0 - smoothstep(5.0, 5.8, ax)) * fr;
+    a = mix(a, vec3(0.035, 0.022, 0.015), brow * 0.85);
+    vec3 q = (r0 - vec3(0.0, 152.0, 4.0)) / 1.035 + vec3(0.0, 152.0, 4.0); float hz = q.z, hx = abs(q.x);
+    float line = hz > 9.0 ? 169.4 - 0.12 * max(hx - 4.0, 0.0) : hz > 5.2 ? 169.4 - (9.0 - hz) * 1.5 : hz > 2.0 ? 165.8 : 158.5 + (hz + 5.0) * 0.35;
+    float hr = smoothstep(line - 0.45, line + 0.45, q.y + (ns(r0 * vec3(3.0, 1.0, 3.0)) - 0.5) * 0.8);
+    float st = ns(vec3(r0.x * 5.0, r0.y * 0.9, r0.z * 1.6));
+    a = mix(a, vec3(0.05, 0.031, 0.021) * (0.55 + 0.9 * st), hr); rough = mix(rough, 0.62, hr); skin *= 1.0 - max(hr, eye);
+    if (hr > 0.4) N = bump(N, st * det, 0.5);
+  }
+  // --- spodenki
+  float edge = 57.6 + 0.25 * sin(r0.z * 0.9);
+  float sho = smoothstep(edge - 0.12, edge + 0.12, r0.y) * (1.0 - smoothstep(97.4, 97.6, r0.y)) * step(ax, 24.0);
+  if (sho > 0.0) {
+    vec3 c0 = vec3(0.021, 0.025, 0.036);
+    float band = smoothstep(93.6, 93.8, r0.y); float hem = 1.0 - smoothstep(edge + 1.5, edge + 1.7, r0.y);
+    c0 = mix(c0, vec3(0.036, 0.042, 0.058), max(band, hem * 0.6));
+    float side = (1.0 - smoothstep(0.8, 1.0, abs(r0.z - 3.2 + (r0.y - 75.0) * 0.03))) * step(9.0, ax) * (1.0 - band);
+    c0 = mix(c0, vec3(0.33, 0.35, 0.4), side * 0.85);
+    float fold = ns(vec3(r0.x * 0.55, r0.y * 0.16, r0.z * 0.55)) + 0.5 * ns(vec3(r0.x * 0.9, r0.y * 0.5, r0.z * 0.9));
+    N = mix(N, bump(N, fold, 0.7), 0.8 * (1.0 - band)); a = mix(a, c0, sho); rough = mix(rough, 0.86, sho); cl = sho;
+  }
+  // --- buty i skarpety
+  float fx = step(r0.y, 14.0) * step(ax, 26.0);
+  if (fx > 0.0) {
+    float sock = 1.0 - smoothstep(12.0, 12.2, r0.y);
+    float top = 7.6 + smoothstep(6.0, -3.0, r0.z) * 1.6; float shoe = 1.0 - smoothstep(top - 0.08, top + 0.08, r0.y);
+    a = mix(a, vec3(0.62, 0.63, 0.65) * (0.9 + 0.1 * sin(r0.y * 14.0) * det), sock); rough = mix(rough, 0.9, sock); cl = max(cl, sock);
+    vec3 c1 = vec3(0.055, 0.062, 0.08); float sole = 1.0 - smoothstep(2.3, 2.45, r0.y);
+    float lace = step(7.0, r0.z) * step(r0.z, 13.5) * step(2.6, r0.y) * step(ax, 25.0) * smoothstep(0.55, 0.75, sin(r0.z * 4.6)) * (1.0 - smoothstep(2.2, 2.7, abs(ax - 20.4))) * smoothstep(0.35, 0.6, vRN.y);
+    c1 = mix(c1, vec3(0.6), lace); c1 = mix(c1, vec3(0.68, 0.69, 0.7), sole);
+    a = mix(a, c1, shoe); rough = mix(rough, mix(0.66, 0.5, sole), shoe);
+  }
+  // --- praca mięśni
+  float hi0 = uHi * (1.0 - fx);
+  float pri = smoothstep(0.3, 0.52, vAct.x) * hi0, sec = smoothstep(0.22, 0.62, vAct.y) * hi0, st = smoothstep(0.22, 0.62, vAct.z) * hi0;
+  float fib = 0.86 + 0.28 * ns(vec3(r0.x * 2.6, r0.y * 0.45, r0.z * 2.6)) * det;
   float ph = (vR.x * 0.55 + vR.y + vR.z * 0.35) / 3.2 - uTime * 0.45;
   float stripe = smoothstep(0.3, 0.7, abs(fract(ph) * 2.0 - 1.0));
-  a = mix(a, mix(uSkin, uCp, 0.5), sec * 0.9);
-  a = mix(a, uCp, pri);
-  a = mix(a, mix(uCt * 0.35, uCt, stripe), st);
-  float rough = mix(0.58, 0.45, pri), wrap = 0.3;
+  vec3 cp = uCp * uCp * 0.35 + uCp * 0.65;
+  float vis = mix(0.93, 0.78, cl); cp *= mix(0.72, 1.0, cl);
+  a = mix(a, mix(a, cp * 0.8 * fib, 0.5), sec);
+  a = mix(a, cp * fib * mix(vec3(1.0), vec3(0.55), clamp(cav * 1.6, 0.0, 0.8)), pri * vis);
+  a = mix(a, mix(uCt * 0.3, uCt * 0.9, stripe), st * 0.8);
   if (uDebug > 0.5) { float id = floor(vDbg.x + 0.5); float hh = fract(id * 0.618034); vec3 pc = clamp(abs(fract(hh + vec3(0.0, 2.0/3.0, 1.0/3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0); a = mix(uSkin, pc * pc, step(0.5, id) * vDbg.y); }
-  float sh = mix(1.0, shadowAt(vW, N, 1.0), 0.62);
-  vec3 c = lit(vW, N, a, rough, 0.0, wrap, sh, 1.0);
-  c += uCp * pri * (0.1 + 0.22 * uPulse);
+  float sh = mix(1.0, shadowAt(vW, N, 1.0), 0.78);
+  float ao = clamp(1.0 - max(cav, 0.0) * 0.9, 0.45, 1.0);
+  vec3 c = lit(vW, N, a, rough, 0.0, mix(0.1, wrap, skin * (1.0 - cl)), sh, ao);
+  // rozpraszanie światła w skórze: cieplejszy terminator
+  float nl = dot(N, uL1); c += a * vec3(0.5, 0.13, 0.07) * (1.0 - cl) * skin * smoothstep(-0.35, 0.05, nl) * (1.0 - smoothstep(0.05, 0.45, nl)) * 0.55;
+  c += cp * pri * (0.03 + 0.1 * uPulse);
   o = vec4(outc(c), 1.0);
 }`;
   const VS_GEAR = `#version 300 es
@@ -1515,8 +1613,8 @@ in vec3 vW; in vec3 vN; in vec4 vC;
 uniform vec4 uTint;
 out vec4 o;
 void main() {
-  vec3 N = normalize(vN); if (!gl_FrontFacing) N = -N;
-  float k = vC.a; vec3 a = mix(vC.rgb, uTint.rgb, uTint.a);
+  vec3 N = normalize(vN); if (dot(N, uEye - vW) < 0.0) N = -N;
+  float k = vC.a; vec3 a = mix(vC.rgb, pow(uTint.rgb, vec3(2.2)), step(0.001, uTint.a));
   float rough = k > 0.9 ? 0.22 : (k > 0.6 ? 0.42 : (k > 0.25 ? 0.82 : 0.5));
   float metal = k > 0.9 ? 1.0 : 0.0;
   float sh = shadowAt(vW, N, 1.0);
@@ -1542,13 +1640,15 @@ void main() {
   vec3 bg = bgCol(gl_FragCoord.xy);
   float r = length(vW.xz - uFC.xz);
   float fade = 1.0 - smoothstep(uFR * 0.18, uFR * 0.62, r);
-  vec2 gp = vW.xz / 25.0; vec2 gw = fwidth(gp);
-  vec2 g = abs(fract(gp + 0.5) - 0.5) / max(gw, vec2(1e-4));
-  float line = (1.0 - min(min(g.x, g.y), 1.0)) * (1.0 - smoothstep(0.15, 0.6, max(gw.x, gw.y)));
+  vec2 gp = vW.xz / 100.0; vec2 gw = fwidth(gp);
+  vec2 g = abs(fract(gp + 0.5) - 0.5) / max(gw, vec2(0.004));
+  float line = (1.0 - min(min(g.x, g.y), 1.0)) * (1.0 - smoothstep(0.05, 0.3, max(gw.x, gw.y)));
   float sh = shadowAt(vW, vec3(0.0, 1.0, 0.0), 1.6);
-  vec3 base = vec3(0.034, 0.037, 0.046) + vec3(0.03, 0.036, 0.05) * line * uGrid;
-  vec3 c = base * (0.42 + 0.58 * sh) * 1.0;
-  c += vec3(0.02, 0.022, 0.028) * (1.0 - smoothstep(0.0, uFR * 0.3, r)) * sh;
+  vec2 sp = floor(vW.xz * 2.6); float hs = fract(sin(dot(sp, vec2(12.9898, 78.233))) * 43758.5453);
+  float spk = step(0.975, hs) * 0.6 * (1.0 - smoothstep(0.4, 1.1, length(fwidth(vW.xz))));
+  vec3 base = vec3(0.06, 0.064, 0.074) * (1.0 - 0.35 * line * uGrid) + vec3(0.07, 0.08, 0.1) * spk;
+  vec3 c = base * (0.3 + 0.95 * sh);
+  vec3 vv = normalize(uEye - vW); vec3 hh = normalize(uL1 + vv); c += vec3(0.05) * pow(max(hh.y, 0.0), 40.0) * sh;
   o = vec4(mix(bg, outc(c), fade), 1.0);
 }`;
   const VS_BG = `#version 300 es
@@ -1564,8 +1664,8 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, premultipliedAlpha: false, preserveDrawingBuffer: !!opt.preserve, powerPreference: 'high-performance', depth: true, stencil: false });
     if (!gl) throw new Error('WebGL2 niedostępny');
     this.gl = gl; this.meshes = {}; this.smSize = opt.shadow || 2048;
-    this.bg = { t: lin('#0b0d12'), b: lin('#030405') };
-    this.skin = lin(opt.skin || '#737985');
+    this.bg = { t: [0.165, 0.185, 0.225], b: [0.085, 0.095, 0.115] };
+    this.skin = lin(opt.skin || '#A9714F');
     this.exposure = 0.9; this.noSoft = new Float32Array(24); this.res = opt.res; this.bodyData = opt.body || null;
     this._init();
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; }, false);
@@ -1589,7 +1689,7 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
     };
     // ciało
     const b = this.bodyData; this.bodyCount = b.count; this.bodyType = b.idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
-    this.bodyVao = this._vao([[b.pos, 3], [b.nor, 3], [b.bj, 4], [b.bw, 4], [b.mu, 4], [b.gr, 1]], b.idx);
+    this.bodyVao = this._vao([[b.pos, 3], [b.nor, 3], [b.bj, 4], [b.bw, 4], [b.mu, 4], [b.gr, 1], [b.cv, 1]], b.idx);
     // podłoga
     const fq = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]);
     this.floorVao = gl.createVertexArray(); gl.bindVertexArray(this.floorVao);
@@ -1745,12 +1845,13 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
     const take = (T, n, bytes) => { const a = new T(buf, o, n); o += Math.ceil(n * bytes / 4) * 4; return a; };
     const pos = take(Float32Array, nv * 3, 4), n16 = take(Int16Array, nv * 3, 2), bj8 = take(Uint8Array, nv * 4, 1), bw8 = take(Uint8Array, nv * 4, 1), mu8 = take(Uint8Array, nv * 4, 1), gr8 = take(Uint8Array, nv, 1);
     const idx = take(Uint16Array, ni, 2);
+    const cv = new Float32Array(nv).fill(0.5); if (buf.byteLength >= o + nv) { const c8 = new Uint8Array(buf, o, nv); for (let i = 0; i < nv; i++) cv[i] = c8[i] / 255; }
     const nor = new Float32Array(nv * 3), bj = new Float32Array(nv * 4), bw = new Float32Array(nv * 4), mu = new Float32Array(nv * 4), gr = new Float32Array(nv);
     for (let i = 0; i < nv * 3; i++) nor[i] = n16[i] / 32767;
     for (let i = 0; i < nv * 4; i++) { bj[i] = bj8[i]; bw[i] = bw8[i] / 255; mu[i] = (i & 1) ? mu8[i] / 255 : mu8[i]; }
     if (E3.SK && E3.SK.toeSplit) E3.SK.toeSplit(pos, bj, bw, nv, 1);
     for (let i = 0; i < nv; i++) gr[i] = gr8[i];
-    return { pos: new Float32Array(pos), nor, bj, bw, mu, gr, idx: new Uint16Array(idx), count: ni };
+    return { pos: new Float32Array(pos), nor, bj, bw, mu, gr, cv, idx: new Uint16Array(idx), count: ni };
   }
   E3.parseBody = parseBody;
   E3.loadBody = function (url) { return fetch(url || 'body.bin').then((r) => { if (!r.ok) throw new Error('Brak modelu 3D'); return r.arrayBuffer(); }).then(parseBody); };
@@ -2034,6 +2135,10 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
   // zbudowanie sceny dla renderera w chwili t
   function frame(R, clip, t, out) {
     const spec = clip.spec, f = clip.pose(t);
+    if (clip.dur > 2.2 && f.p) { // spokojny oddech: klatka i barki unoszą się minimalnie, dłonie zostają na sprzęcie
+      const br = Math.sin(6.2831853 * t * Math.max(1, Math.round(clip.dur / 3.4)) / clip.dur), C = f.p.C || [0, 0, 0], q = f.p.sc || [0, 0];
+      f.p = Object.assign({}, f.p, { C: [C[0] - 0.7 * br, C[1] || 0, C[2] || 0], sc: [(q[0] || 0) + 0.5 * br, q[1] || 0] });
+    }
     const sol = SK.solve(f.p);
     out = out || {};
     out.bpts = null; out.sol = sol; out.cue = f.cue; out.ph = f.ph; out.k = f.k; out.ef = f.ef;
@@ -2466,4 +2571,28 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
   };
   E3.Viewer = Viewer;
   E3.fit = fit;
+  // wybór mięśnia dotknięciem: promień z kamery kontra zdeformowana siatka
+  E3.pick = function (v, cx, cy) {
+    if (!R || !v.clip || !v.camS) return null;
+    const b = R.bodyData, sc = v.scene, B = sc.bones, r = v.stage.getBoundingClientRect(), n = b.pos.length / 3;
+    const { f, r: rt, u } = camBasis(v.yaw, v.pitch), t = Math.tan(15 * D2R), nx = ((cx - r.left) / r.width * 2 - 1) * t * r.width / r.height, ny = (1 - (cy - r.top) / r.height * 2) * t;
+    const O = V.add(v.camS.tgt, V.mul(f, v.camS.dist)), D = V.norm(V.add(V.add(V.mul(f, -1), V.mul(rt, nx)), V.mul(u, ny)));
+    const p = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { const x = b.pos[3 * i], y = b.pos[3 * i + 1], z = b.pos[3 * i + 2]; for (let k = 0; k < 4; k++) { const w = b.bw[4 * i + k]; if (!w) continue; const m = b.bj[4 * i + k] * 16; p[3 * i] += w * (B[m] * x + B[m + 4] * y + B[m + 8] * z + B[m + 12]); p[3 * i + 1] += w * (B[m + 1] * x + B[m + 5] * y + B[m + 9] * z + B[m + 13]); p[3 * i + 2] += w * (B[m + 2] * x + B[m + 6] * y + B[m + 10] * z + B[m + 14]); } }
+    let bt = 1e9, bi = -1; const I = b.idx;
+    for (let q = 0; q < I.length; q += 3) {
+      const a = I[q] * 3, c = I[q + 1] * 3, d = I[q + 2] * 3;
+      const e1x = p[c] - p[a], e1y = p[c + 1] - p[a + 1], e1z = p[c + 2] - p[a + 2], e2x = p[d] - p[a], e2y = p[d + 1] - p[a + 1], e2z = p[d + 2] - p[a + 2];
+      const px = D[1] * e2z - D[2] * e2y, py = D[2] * e2x - D[0] * e2z, pz = D[0] * e2y - D[1] * e2x, det = e1x * px + e1y * py + e1z * pz; if (Math.abs(det) < 1e-9) continue;
+      const tx = O[0] - p[a], ty = O[1] - p[a + 1], tz = O[2] - p[a + 2], U = (tx * px + ty * py + tz * pz) / det; if (U < 0 || U > 1) continue;
+      const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x, W = (D[0] * qx + D[1] * qy + D[2] * qz) / det; if (W < 0 || U + W > 1) continue;
+      const T = (e2x * qx + e2y * qy + e2z * qz) / det; if (T > 0 && T < bt) { bt = T; bi = I[q]; }
+    }
+    if (bi < 0) return null;
+    const H = V.add(O, V.mul(D, bt)), sum = {}, names = Object.keys(E3.BODY.MID);
+    for (let i = 0; i < n; i++) { const dd = Math.hypot(p[3 * i] - H[0], p[3 * i + 1] - H[1], p[3 * i + 2] - H[2]); if (dd > 5) continue; for (const k of [0, 2]) { const id = b.mu[4 * i + k] % 24, w = b.mu[4 * i + k + 1]; if (id && w > 0.25) sum[id] = (sum[id] || 0) + w * (5.2 - dd) ** 2; } }
+    let best = 0, bs = 0; for (const k in sum) if (sum[k] > bs) { bs = sum[k]; best = +k; }
+    return best ? names.find((x) => E3.BODY.MID[x] === best) : null;
+  };
+  E3.setActive = function (v, list) { if (v.clip) { v.clip.act = E3.ANIM.actArray({ p: list.join(','), s: '', st: '' }); v._kick(true); } };
 })();
