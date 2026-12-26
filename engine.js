@@ -1530,8 +1530,9 @@ void main() {
   float n1 = ns(vR * 0.35), n2 = ns(vR * 1.7);
   vec3 a = uSkin * (0.93 + 0.14 * n1) * (0.97 + 0.06 * n2 * det);
   a = mix(a, a * vec3(1.05, 0.86, 0.8), 0.35 * smoothstep(0.45, 0.8, ns(vR * 0.12 + 4.0)));
-  float rough = 0.56, wrap = 0.34, cl = 0.0, skin = 1.0;
+  float rough = 0.7, wrap = 0.34, cl = 0.0, skin = 1.0, mth = 0.0, hemK = 0.0;
   float cav = (vCv - 0.5) * 2.0; // + zagłębienie, - wypukłość
+  cav *= 1.0 - 0.7 * smoothstep(38.0, 43.0, r0.y) * (1.0 - smoothstep(54.0, 58.0, r0.y)); // rzepka bez ciemnych plam
   a *= mix(vec3(1.0), vec3(0.74, 0.56, 0.5), clamp(cav * 1.6, 0.0, 0.75));
   a *= 1.0 + clamp(-cav, 0.0, 0.4) * 0.12;
   bool head = r0.y > 148.0 && ax < 12.0;
@@ -1539,24 +1540,31 @@ void main() {
     vec2 f = vec2(ax, r0.y); float fr = smoothstep(8.0, 11.0, r0.z);
     float lip = (1.0 - smoothstep(0.8, 1.05, el(f, vec2(0.0, 156.4), vec2(2.5, 0.95)))) * step(14.0, r0.z);
     a = mix(a, uSkin * vec3(0.78, 0.5, 0.47), lip * 0.75);
+    float ml = (1.0 - smoothstep(0.05, 0.17, abs(r0.y - 156.12 + 0.03 * ax * ax))) * (1.0 - smoothstep(2.3, 2.7, ax)) * step(13.0, r0.z);
+    float mi = smoothstep(0.25, 0.5, 16.15 - 0.11 * ax * ax - r0.z) * step(ax, 2.5) * step(155.2, r0.y) * step(r0.y, 157.0) * step(4.0, r0.z);
+    mth = max(ml, mi); rough = mix(rough, 1.0, mth);
     float beard = smoothstep(1.0, 0.72, el(f, vec2(0.0, 153.6), vec2(7.6, 6.2))) * smoothstep(3.0, 6.0, r0.z) * smoothstep(149.8, 151.5, r0.y);
     a = mix(a, a * vec3(0.72, 0.7, 0.72), beard * 0.5 * (1.0 - lip));
-    float eye = 1.0 - smoothstep(0.86, 1.02, el(f, vec2(3.25, 163.75), vec2(1.55, 0.62)));
-    eye *= fr;
-    float iris = 1.0 - smoothstep(0.52, 0.6, length(f - vec2(3.2, 163.75)));
-    float pup = 1.0 - smoothstep(0.22, 0.28, length(f - vec2(3.2, 163.75)));
-    vec3 ec = mix(vec3(0.62, 0.6, 0.58), vec3(0.09, 0.05, 0.03), iris); ec = mix(ec, vec3(0.005), pup);
-    float lash = (1.0 - smoothstep(0.95, 1.18, el(f, vec2(3.25, 163.85), vec2(1.75, 0.82)))) * fr;
-    a = mix(a, a * 0.35, lash * step(163.7, r0.y)); a = mix(a, ec, eye); rough = mix(rough, 0.16, eye);
+    vec3 ec0 = vec3(ax, r0.yz) - vec3(3.12, 163.4, 13.6); float eye = 1.0 - smoothstep(1.6, 1.67, length(ec0)); // sama gałka, bez powiek
+    vec2 ep = f - vec2(3.2, 163.36), ic = f - vec2(3.12, 163.38); float ir = length(ic);
+    float iris = 1.0 - smoothstep(0.52, 0.6, ir), pup = 1.0 - smoothstep(0.2, 0.26, ir);
+    vec3 ec = mix(vec3(0.34, 0.31, 0.29), vec3(0.07, 0.038, 0.02) * (1.0 + 1.3 * smoothstep(0.22, 0.5, ir)), iris); ec = mix(ec, vec3(0.004), pup);
+    ec *= mix(1.0, 0.5, smoothstep(163.45, 163.75, r0.y));
+    ec += vec3(0.45) * (1.0 - smoothstep(0.06, 0.1, length(ic - vec2(0.15, 0.15))));
+    float lash = (1.0 - smoothstep(0.92, 1.12, length(ep / vec2(1.75, 0.62)))) * fr * (1.0 - eye);
+    a = mix(a, a * 0.3, lash * smoothstep(163.3, 163.7, r0.y)); a = mix(a, a * 0.8, lash * 0.5); a = mix(a, ec, eye); rough = mix(rough, 0.6, eye);
     float bl = 165.55 + 0.35 * sin(clamp((ax - 1.3) / 4.2, 0.0, 1.0) * 2.6);
     float brow = smoothstep(0.62, 0.3, abs(r0.y - bl) * mix(1.0, 1.7, smoothstep(3.0, 5.6, ax))) * smoothstep(1.1, 1.8, ax) * (1.0 - smoothstep(5.0, 5.8, ax)) * fr;
     a = mix(a, vec3(0.035, 0.022, 0.015), brow * 0.85);
     vec3 q = (r0 - vec3(0.0, 152.0, 4.0)) / 1.035 + vec3(0.0, 152.0, 4.0); float hz = q.z, hx = abs(q.x);
-    float line = hz > 9.0 ? 169.4 - 0.12 * max(hx - 4.0, 0.0) : hz > 5.2 ? 169.4 - (9.0 - hz) * 1.5 : hz > 2.0 ? 165.8 : 158.5 + (hz + 5.0) * 0.35;
-    float hr = smoothstep(line - 0.45, line + 0.45, q.y + (ns(r0 * vec3(3.0, 1.0, 3.0)) - 0.5) * 0.8);
-    float st = ns(vec3(r0.x * 5.0, r0.y * 0.9, r0.z * 1.6));
-    a = mix(a, vec3(0.05, 0.031, 0.021) * (0.55 + 0.9 * st), hr); rough = mix(rough, 0.62, hr); skin *= 1.0 - max(hr, eye);
-    if (hr > 0.4) N = bump(N, st * det, 0.5);
+    float line = 169.2 - 5.4 * (1.0 - smoothstep(5.0, 9.5, hz)) - 6.0 * (1.0 - smoothstep(-3.8, -0.6, hz));
+    float side = 1.0 - smoothstep(7.0, 10.5, hz), w = mix(1.1, 2.8, side);
+    float grain = 0.6 * ns(r0 * vec3(4.0, 2.0, 4.0)) + 0.4 * ns(r0 * vec3(9.0, 4.0, 9.0));
+    float hr = smoothstep(-0.2 * w, w, q.y - line + (grain - 0.5) * 0.6);
+    hr *= 1.0 - step(8.2, hx) * step(q.y, 165.0) * step(-2.5, hz); // uszy bez włosów
+    float st = 0.6 * ns(vec3(r0.x * 7.0, r0.y * 2.2, r0.z * 4.0)) + 0.4 * ns(r0 * 11.0);
+    a = mix(a, vec3(0.024, 0.015, 0.011) * (0.6 + 0.8 * st), hr * 0.97); rough = mix(rough, 1.0, hr); skin *= 1.0 - max(hr, eye);
+    if (hr > 0.5) N = bump(N, st * det * 0.18, 0.3);
   }
   // --- spodenki
   float edge = 57.6 + 0.25 * sin(r0.z * 0.9);
@@ -1565,10 +1573,11 @@ void main() {
     vec3 c0 = vec3(0.021, 0.025, 0.036);
     float band = smoothstep(93.6, 93.8, r0.y); float hem = 1.0 - smoothstep(edge + 1.5, edge + 1.7, r0.y);
     c0 = mix(c0, vec3(0.036, 0.042, 0.058), max(band, hem * 0.6));
+    hemK = sho * max(hem, band * 0.7);
     float side = (1.0 - smoothstep(0.8, 1.0, abs(r0.z - 3.2 + (r0.y - 75.0) * 0.03))) * step(9.0, ax) * (1.0 - band);
     c0 = mix(c0, vec3(0.33, 0.35, 0.4), side * 0.85);
-    float fold = ns(vec3(r0.x * 0.55, r0.y * 0.16, r0.z * 0.55)) + 0.5 * ns(vec3(r0.x * 0.9, r0.y * 0.5, r0.z * 0.9));
-    N = mix(N, bump(N, fold, 0.7), 0.8 * (1.0 - band)); a = mix(a, c0, sho); rough = mix(rough, 0.86, sho); cl = sho;
+    float fold = ns(vec3(r0.x * 0.3, r0.y * 0.1 + r0.x * 0.05, r0.z * 0.3)) * 1.4 + 0.35 * ns(vec3(r0.x * 0.35, r0.y * 0.42, r0.z * 0.35)); a = a;
+    N = mix(N, bump(N, fold, 0.8), 0.8 * (1.0 - band)); a = mix(a, c0, sho); rough = mix(rough, 0.86, sho); cl = sho;
   }
   // --- buty i skarpety
   float fx = step(r0.y, 14.0) * step(ax, 26.0);
@@ -1576,26 +1585,29 @@ void main() {
     float sock = 1.0 - smoothstep(12.0, 12.2, r0.y);
     float top = 7.6 + smoothstep(6.0, -3.0, r0.z) * 1.6; float shoe = 1.0 - smoothstep(top - 0.08, top + 0.08, r0.y);
     a = mix(a, vec3(0.62, 0.63, 0.65) * (0.9 + 0.1 * sin(r0.y * 14.0) * det), sock); rough = mix(rough, 0.9, sock); cl = max(cl, sock);
-    vec3 c1 = vec3(0.055, 0.062, 0.08); float sole = 1.0 - smoothstep(2.3, 2.45, r0.y);
+    vec3 c1 = vec3(0.055, 0.062, 0.08); float sh0 = mix(2.35, 0.75, smoothstep(14.0, 20.0, r0.z)); float sole = 1.0 - smoothstep(sh0 - 0.07, sh0 + 0.08, r0.y);
     float lace = step(7.0, r0.z) * step(r0.z, 13.5) * step(2.6, r0.y) * step(ax, 25.0) * smoothstep(0.55, 0.75, sin(r0.z * 4.6)) * (1.0 - smoothstep(2.2, 2.7, abs(ax - 20.4))) * smoothstep(0.35, 0.6, vRN.y);
     c1 = mix(c1, vec3(0.6), lace); c1 = mix(c1, vec3(0.68, 0.69, 0.7), sole);
     a = mix(a, c1, shoe); rough = mix(rough, mix(0.66, 0.5, sole), shoe);
   }
   // --- praca mięśni
   float hi0 = uHi * (1.0 - fx);
-  float pri = smoothstep(0.3, 0.52, vAct.x) * hi0, sec = smoothstep(0.22, 0.62, vAct.y) * hi0, st = smoothstep(0.22, 0.62, vAct.z) * hi0;
+  float pri = smoothstep(0.24, 0.5, vAct.x) * hi0, sec = smoothstep(0.22, 0.62, vAct.y) * hi0, st = smoothstep(0.22, 0.62, vAct.z) * hi0;
   float fib = 0.86 + 0.28 * ns(vec3(r0.x * 2.6, r0.y * 0.45, r0.z * 2.6)) * det;
   float ph = (vR.x * 0.55 + vR.y + vR.z * 0.35) / 3.2 - uTime * 0.45;
   float stripe = smoothstep(0.3, 0.7, abs(fract(ph) * 2.0 - 1.0));
   vec3 cp = uCp * uCp * 0.35 + uCp * 0.65;
-  float vis = mix(0.93, 0.78, cl); cp *= mix(0.72, 1.0, cl);
+  if (r0.y > 40.0 && r0.y < 57.6) pri *= smoothstep(0.5, 0.95, vAct.x); // przy kolanie bez rozlanej plamy
+  float vis = mix(0.93, 0.72, cl) * (1.0 - 0.85 * hemK); cp *= mix(0.72, 1.0, cl);
   a = mix(a, mix(a, cp * 0.8 * fib, 0.5), sec);
   a = mix(a, cp * fib * mix(vec3(1.0), vec3(0.55), clamp(cav * 1.6, 0.0, 0.8)), pri * vis);
   a = mix(a, mix(uCt * 0.3, uCt * 0.9, stripe), st * 0.8);
   if (uDebug > 0.5) { float id = floor(vDbg.x + 0.5); float hh = fract(id * 0.618034); vec3 pc = clamp(abs(fract(hh + vec3(0.0, 2.0/3.0, 1.0/3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0); a = mix(uSkin, pc * pc, step(0.5, id) * vDbg.y); }
   float sh = mix(1.0, shadowAt(vW, N, 1.0), 0.78);
   float ao = clamp(1.0 - max(cav, 0.0) * 0.9, 0.45, 1.0);
-  vec3 c = lit(vW, N, a, rough, 0.0, mix(0.1, wrap, skin * (1.0 - cl)), sh, ao);
+  { vec3 v = normalize(uEye - vW); float bk = smoothstep(0.2, 0.45, -dot(N, v)); a *= 1.0 - 0.8 * bk; N = normalize(mix(N, v, bk)); } // wnętrze ust itp. nie świeci
+  a *= 1.0 - 0.85 * mth;
+  vec3 c = lit(vW, N, a, rough, 0.0, mix(0.1, wrap, skin * (1.0 - cl)), sh, ao * (1.0 - 0.8 * mth));
   // rozpraszanie światła w skórze: cieplejszy terminator
   float nl = dot(N, uL1); c += a * vec3(0.5, 0.13, 0.07) * (1.0 - cl) * skin * smoothstep(-0.35, 0.05, nl) * (1.0 - smoothstep(0.05, 0.45, nl)) * 0.55;
   c += cp * pri * (0.03 + 0.1 * uPulse);
