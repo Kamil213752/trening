@@ -642,10 +642,15 @@ function nextHtml() {
 RENDER.today = function () {
   const sid = sesOn(TODAY);
   let h = lt(dlong(TODAY), 'Dziś', `<button type="button" class="icb press" data-act="tab" data-t="prof" aria-label="Profil">${icon('user')}</button>`);
-  h += heroHtml(TODAY, sid) + missedHtml();
+  // trening dodatkowy ustawiony na dziś: osobna karta na górze, trening z planu zostaje pod nią
+  const xt = S.xd === TODAY && sid !== 'ext';
+  if (xt) { h += heroHtml(TODAY, 'ext'); if (!S.logs[logKey('ext', TODAY)]) h += `<button type="button" class="btn ghost" data-act="exttoday" data-off="1">Usuń z dzisiaj</button>`; h += `<h3 class="sec">W planie na dziś</h3>`; }
+  h += heroHtml(TODAY, sid);
+  if (!xt && sid !== 'ext' && !S.logs[logKey('ext', TODAY)]) h += `<button type="button" class="btn sec2" data-act="exttoday" style="margin-top:12px">+ Dodaj na dziś: plecy, brzuch i nogi</button>`;
+  h += missedHtml();
   h += `<div class="sech"><h3 class="sec">Ten tydzień</h3><button type="button" class="tbtn" data-act="tab" data-t="plan">Edytuj plan</button></div>`;
   h += weekStripHtml() + phaseHtml(phase());
-  if (sid !== 'ext') h += `<h3 class="sec">Dodatkowy trening</h3>` + extCardHtml();
+  if (sid !== 'ext' && !xt) h += `<h3 class="sec">Dodatkowy trening</h3>` + extCardHtml();
   h += `<h3 class="sec">Podsumowanie tygodnia</h3>` + weekStatsHtml();
   const nx = nextHtml();
   if (nx) h += `<h3 class="sec">Następny trening</h3>` + nx;
@@ -1589,6 +1594,7 @@ async function onAct(b, e) {
       toast(dropped ? `${TT[dropped]} wypada z tego tygodnia` : `${DN[dowOf(d.ds)]}: ${TT[d.s]}`, dropped ? 'warn' : '');
       break;
     }
+    case 'exttoday': if (d.off) delete S.xd; else S.xd = TODAY; save(); haptic(); closeAll(); refreshAll(); window.scrollTo(0, 0); toast(d.off ? 'Usunięto z dzisiaj' : 'Trening dodany na dziś'); break;
     case 'extday': extDaySheet(); break;
     case 'extset': setOn(d.ds, 'ext'); save(); closeAll(); refreshAll(); toast('Dodano: ' + DFULL[dowOf(d.ds)] + ', ' + dshort(d.ds)); break;
     case 'resetday': delete S.ovr[d.ds]; save(); closeSheet(); refreshAll(); toast('Przywrócono domyślny dzień'); break;
