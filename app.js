@@ -29,10 +29,10 @@ const dlong = (ds) => { const d = parseD(ds); return DFULL[d.getDay()] + ', ' + 
 
 const TRAIN = ['dom', 'A', 'B', 'C', 'D'];
 const GYM = ['A', 'B', 'C', 'D'];
-const ALLS = ['A', 'B', 'C', 'D', 'dom', 'mob', 'pool', 'off'];
-const TT = { dom: 'Brzuch w domu', A: 'Trening A', B: 'Trening B', C: 'Trening C', D: 'Trening D', pool: 'Basen', off: 'Wolne', mob: 'Postawa i mobilność' };
-const LET = { dom: 'Br', A: 'A', B: 'B', C: 'C', D: 'D', pool: '≈', off: '–', mob: 'P' };
-const TONE = { dom: 'abs', A: 'back', B: 'chest', C: 'arms', D: 'shoulder', pool: 'rest', off: 'rest', mob: 'legs' };
+const ALLS = ['A', 'B', 'C', 'D', 'dom', 'ext', 'mob', 'pool', 'off'];
+const TT = { dom: 'Brzuch w domu', A: 'Trening A', B: 'Trening B', C: 'Trening C', D: 'Trening D', pool: 'Basen', off: 'Wolne', mob: 'Postawa i mobilność', ext: 'Trening dodatkowy' };
+const LET = { dom: 'Br', A: 'A', B: 'B', C: 'C', D: 'D', pool: '≈', off: '–', mob: 'P', ext: '+' };
+const TONE = { dom: 'abs', A: 'back', B: 'chest', C: 'arms', D: 'shoulder', pool: 'rest', off: 'rest', mob: 'legs', ext: 'acc' };
 const SUB = { pool: 'Spokojnie, najlepiej na plecach · 30–45 min', off: 'Regeneracja: sen, kroki, białko' };
 const DEF_TPL = { 1: 'dom', 2: 'C', 3: 'pool', 4: 'D', 5: 'pool', 6: 'A', 0: 'B' };
 const GNAME = { back: 'Plecy', chest: 'Klatka', shoulder: 'Barki', arms: 'Ręce', abs: 'Brzuch', legs: 'Nogi' };
@@ -98,8 +98,8 @@ const sesOn = (ds) => has(S.ovr, ds) ? S.ovr[ds] : S.tpl[dowOf(ds)];
 function setOn(ds, s) { if (s === S.tpl[dowOf(ds)]) delete S.ovr[ds]; else S.ovr[ds] = s; }
 const weekDates = (mon) => [0, 1, 2, 3, 4, 5, 6].map((i) => ymd(addD(mon, i)));
 const isRest = (s) => s === 'pool' || s === 'off' || s === 'mob';
-const isTrain = (s) => TRAIN.includes(s);
-const timeOf = (s) => s === 'dom' ? S.set.th : GYM.includes(s) ? S.set.tg : '';
+const isTrain = (s) => TRAIN.includes(s) || s === 'ext'; // „ext” = trening dodatkowy, nie jest wymagany w tygodniu
+const timeOf = (s) => s === 'dom' ? S.set.th : GYM.includes(s) || s === 'ext' ? S.set.tg : '';
 function swapDays(a, b) { const x = sesOn(a), y = sesOn(b); setOn(a, y); setOn(b, x); }
 // wstaw trening w dzień i przesuń kolejne, aż najbliższy dzień odpoczynku przejmie przesunięcie
 function insertAt(ds, sid) {
@@ -125,7 +125,7 @@ function validate(days) {
     if (!c) out.push(['warn', `${TT[s]} nie ma terminu w tym tygodniu.`]);
     if (c > 1) out.push(['warn', `${TT[s]} jest zaplanowany ${c} razy.`]);
   });
-  for (let i = 0; i <= seq.length - 3; i++) if (GYM.includes(seq[i]) && GYM.includes(seq[i + 1]) && GYM.includes(seq[i + 2])) { out.push(['warn', 'Trzy dni siłowni z rzędu. Wstaw między nie basen albo dzień wolny.']); break; }
+  for (let i = 0; i <= seq.length - 3; i++) if ([0, 1, 2].every((j) => GYM.includes(seq[i + j]) || seq[i + j] === 'ext')) { out.push(['warn', 'Trzy dni siłowni z rzędu. Wstaw między nie basen albo dzień wolny.']); break; }
   for (let i = 0; i < seq.length - 1; i++) {
     const p = seq[i] + seq[i + 1];
     if (p === 'AC' || p === 'CA') out.push(['info', 'A i C dzień po dniu: oba mocno obciążają plecy, lepiej rozdziel je dniem przerwy.']);
@@ -645,6 +645,7 @@ RENDER.today = function () {
   h += heroHtml(TODAY, sid) + missedHtml();
   h += `<div class="sech"><h3 class="sec">Ten tydzień</h3><button type="button" class="tbtn" data-act="tab" data-t="plan">Edytuj plan</button></div>`;
   h += weekStripHtml() + phaseHtml(phase());
+  if (sid !== 'ext') h += `<h3 class="sec">Dodatkowy trening</h3>` + extCardHtml();
   h += `<h3 class="sec">Podsumowanie tygodnia</h3>` + weekStatsHtml();
   const nx = nextHtml();
   if (nx) h += `<h3 class="sec">Następny trening</h3>` + nx;
@@ -686,6 +687,17 @@ function grid8Html() {
 function sesCardsHtml() {
   return '<div class="sescards">' + ['A', 'B', 'C', 'D', 'dom', 'mob'].map((s) => `<button type="button" class="sescard press" data-act="preview" data-sid="${s}" style="--c:var(--${TONE[s]})"><div class="badge s" style="--c:var(--${TONE[s]})">${LET[s]}</div><b>${esc(P.ses[s].title)}</b><small>${exCount(s)} ${pl(exCount(s), 'ćwiczenie', 'ćwiczenia', 'ćwiczeń')} · ok. ${estMin(s)} min</small></button>`).join('') + '</div>';
 }
+// trening dodatkowy: karta i wybór dnia (nic nie trafia do planu samo)
+function extCardHtml() {
+  const L = S.logs[logKey('ext', TODAY)], fin = L && L.fin, prog = L && !fin && setsDone(L) > 0;
+  const plan = Object.keys(S.ovr).filter((d) => d >= TODAY && S.ovr[d] === 'ext').sort()[0];
+  const sub = fin ? 'Dziś zrobiony' : prog ? 'W trakcie' : plan ? (plan === TODAY ? 'W planie na dziś' : 'W planie: ' + DFULL[dowOf(plan)] + ', ' + dshort(plan)) : `Oszczędza ręce · ${exCount('ext')} ${pl(exCount('ext'), 'ćwiczenie', 'ćwiczenia', 'ćwiczeń')} · ok. ${estMin('ext')} min`;
+  return `<div class="list"><button type="button" class="row press" data-act="preview" data-sid="ext" data-ds="${TODAY}"><div class="badge s" style="--c:var(--acc)">+</div><span class="dt"><b>${esc(P.ses.ext.title)}</b><small>${sub}</small></span>${icon('chev', 'chev')}</button></div>`;
+}
+function extDaySheet() {
+  const days = [...Array(14)].map((_, i) => ymd(addD(parseD(TODAY), i))).filter((d) => isRest(sesOn(d)) && !isDone(S.logs[logKey(sesOn(d), d)]));
+  openSheet(`<p class="lead">Wybierz dzień bez treningu. Pozostałe treningi zostaną na swoich miejscach.</p>` + (days.length ? '<div class="list">' + days.map((d) => `<button type="button" class="row press" data-act="extset" data-ds="${d}"><div class="badge xs" style="--c:var(--rest)">${LET[sesOn(d)]}</div><span class="dt"><b>${d === TODAY ? 'Dziś' : esc(DFULL[dowOf(d)][0].toUpperCase() + DFULL[dowOf(d)].slice(1)) + ', ' + dshort(d)}</b><small>Zamiast: ${esc(TT[sesOn(d)])}</small></span>${icon('chev', 'chev')}</button>`).join('') + '</div>' : '<div class="empty">Brak wolnych dni w najbliższych 2 tygodniach.</div>') + `<p class="foot">Aby cofnąć, stuknij ten dzień w Planie i wybierz „Przywróć domyślny”.</p>`, { title: 'Dodaj do planu' });
+}
 RENDER.plan = function () {
   const mon = addD(monOf(parseD(TODAY)), wOff * 7), days = weekDates(mon);
   let h = lt('Tydzień ' + (phase(days[0]).wc || '–') + ' z 8 · ' + esc(phase(days[0]).name), 'Plan');
@@ -706,7 +718,7 @@ RENDER.plan = function () {
       return `<div class="row"><span class="chip${on ? ' c' : ''}" style="--c:var(--acc);min-width:62px;justify-content:center">T${a}${b > a ? '–' + b : ''}</span><span class="dt"><b>${n}</b><small>${d}</small></span></div>`;
     }).join('') + '</div>';
   } else {
-    h += `<div style="margin-top:16px">${sesCardsHtml()}</div>`;
+    h += `<div style="margin-top:16px">${sesCardsHtml()}</div><h3 class="sec">Dodatkowy trening</h3>` + extCardHtml();
     h += `<p class="foot">Każdy trening ma rozgrzewkę, rozciąganie w ruchu przed częścią główną i rozciąganie statyczne na koniec. Każde ćwiczenie ma 6 zamienników.</p>`;
   }
   $('#v-plan').innerHTML = h;
@@ -779,7 +791,8 @@ function openPreview(sid, ds) {
   ds = ds || TODAY;
   const canStart = isTrain(sid) || sid === 'mob';
   const L = S.logs[logKey(sid, ds)];
-  const foot = canStart ? (L && L.fin ? `<button type="button" class="btn sec2" data-act="logview" data-k="${logKey(sid, ds)}">Podsumowanie treningu</button>` : `<button type="button" class="btn pri" data-act="start" data-sid="${sid}" data-ds="${ds}" style="--c:var(--${TONE[sid]})">${icon('play')}${L && setsDone(L) ? 'Kontynuuj trening' : 'Rozpocznij trening'}</button>`) : '';
+  let foot = canStart ? (L && L.fin ? `<button type="button" class="btn sec2" data-act="logview" data-k="${logKey(sid, ds)}">Podsumowanie treningu</button>` : `<button type="button" class="btn pri" data-act="start" data-sid="${sid}" data-ds="${ds}" style="--c:var(--${TONE[sid]})">${icon('play')}${L && setsDone(L) ? 'Kontynuuj trening' : 'Rozpocznij trening'}</button>`) : '';
+  if (sid === 'ext' && !(L && (L.fin || setsDone(L))) && sesOn(ds) !== 'ext') foot += `<button type="button" class="btn ghost" data-act="extday">Dodaj do planu na wybrany dzień</button>`;
   const sh = openSheet(previewBody(sid, ds), { full: true, title: TT[sid] + (ds !== TODAY ? ' · ' + dshort(ds) : ''), tone: TONE[sid], foot, onClose: () => { prevSheet = null; } });
   prevSheet = { sh, sid, ds };
 }
@@ -1314,12 +1327,14 @@ function plannedGroupSets() {
   }));
   return out;
 }
+const EXTMAIN = new Set(P.ses.ext.main.flatMap((sl) => P.slots[sl].o.map((o) => o[0])));
+const isMain = (L, id) => L.s === 'ext' ? EXTMAIN.has(id) : !!WHERE[id] && WHERE[id].blk === 'main';
 function groupSets(days) {
   const out = { back: 0, chest: 0, shoulder: 0, arms: 0, abs: 0, legs: 0 };
   Object.values(S.logs).forEach((L) => {
     if (!days.includes(L.d) || !L.ex) return;
     Object.keys(L.ex).forEach((id) => {
-      const e = EX(id); if (!e || !WHERE[id] || WHERE[id].blk !== 'main') return;
+      const e = EX(id); if (!e || !isMain(L, id)) return;
       const n = L.ex[id].filter((x) => x && x.k && !x.u).length; if (!n) return;
       Object.keys(GRP).forEach((g) => { if (e.p.some((m) => GRP[g].includes(m))) out[g] += n; });
     });
@@ -1377,7 +1392,7 @@ RENDER.prog = function () {
     `<div style="margin-top:12px">${lineChart(bodyPts('w').slice(-60), 'kg', 'abs')}</div><p class="foot" style="margin:6px 0 0">Waż się rano, po toalecie, przed jedzeniem. Patrz na trend z 2–3 tygodni, nie na pojedyncze dni.</p></div>`;
   // rekordy
   const ids = {};
-  logs.forEach((L) => Object.keys(L.ex || {}).forEach((id) => { const e = EX(id); if (e && WHERE[id] && WHERE[id].blk === 'main' && (e.t === 'kg' || e.t === 'bw' || e.t === 'as')) ids[id] = 1; }));
+  logs.forEach((L) => Object.keys(L.ex || {}).forEach((id) => { const e = EX(id); if (e && isMain(L, id) && (e.t === 'kg' || e.t === 'bw' || e.t === 'as')) ids[id] = 1; }));
   const rec = Object.keys(ids).map((id) => {
     const hist = exHist(id).slice().reverse();
     const series = hist.map((L) => Math.max(...L.ex[id].filter((x) => x && x.k && !x.u).map((x) => e1rm(x, EX(id).t))));
@@ -1542,7 +1557,7 @@ async function onAct(b, e) {
       let ds = d.ds || TODAY;
       const sid = d.sid;
       if (sid === 'mob' && ds > TODAY) ds = TODAY;
-      if (isTrain(sid) && !RUN && !isDone(S.logs[logKey(sid, ds)])) {
+      if (isTrain(sid) && !(sid === 'ext' && ds === TODAY) && !RUN && !isDone(S.logs[logKey(sid, ds)])) {
         if (ds > TODAY) {
           const ok = await confirmDlg('Zrobić ten trening dziś?', `${TT[sid]} jest zaplanowany na ${DFULL[dowOf(ds)]}, ${dshort(ds)}. Przeniosę go na dziś, a plan tygodnia się przesunie.`, 'Przenieś na dziś');
           if (!ok) return;
@@ -1574,6 +1589,8 @@ async function onAct(b, e) {
       toast(dropped ? `${TT[dropped]} wypada z tego tygodnia` : `${DN[dowOf(d.ds)]}: ${TT[d.s]}`, dropped ? 'warn' : '');
       break;
     }
+    case 'extday': extDaySheet(); break;
+    case 'extset': setOn(d.ds, 'ext'); save(); closeAll(); refreshAll(); toast('Dodano: ' + DFULL[dowOf(d.ds)] + ', ' + dshort(d.ds)); break;
     case 'resetday': delete S.ovr[d.ds]; save(); closeSheet(); refreshAll(); toast('Przywrócono domyślny dzień'); break;
     case 'skipday': S.skip[d.ds] = 1; save(); closeSheet(); refreshAll(); toast('Trening pominięty'); break;
     case 'dotoday': {
