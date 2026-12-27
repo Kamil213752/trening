@@ -1114,11 +1114,11 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
   });
   addM('roman', function () { // ławka rzymska 45°
     const g = new Geo(); const q = rx(45); // poduszka równoległa do nóg
-    for (const x of [-9, 9]) padAt(g, [x * 1.05, 69, 6], [15, 8, 26], rx(-45), C.pad);
-    tube(g, [0, 8, -66], [0, 64, 0], 3.2); tube(g, [0, 64, 0], [0, 4, 34], 3); box(g, [0, 3, -14], [7, 6, 128]);
+    for (const x of [-9, 9]) padAt(g, [x * 1.05, 64.3, 6.6], [15, 7, 24], rx(-45), C.pad);
+    tube(g, [0, 8, -66], [0, 59, 2], 3.2); tube(g, [0, 60, 4], [0, 4, 36], 3); box(g, [0, 3, -14], [7, 6, 128]);
     for (const z of [-74, 46]) { box(g, [0, 2.5, z], [56, 5, 7], C.frame, 1.2); foot(g, -26, z); foot(g, 26, z); }
     for (const s of [-1, 1]) { cylAB(g, [s * 3, 20, -73], [s * 24, 20, -73], 4.6, C.pad, 18, 2); }
-    tube(g, [0, 8, -66], [0, 20, -73], 2.4); padAt(g, [0, 4, -58], [46, 3, 26], rx(-45), C.rubber);
+    tube(g, [0, 8, -66], [0, 20, -73], 2.4); padAt(g, [0, 7.2, -54.6], [46, 2.4, 25], rx(45), C.rubber);
     return g;
   });
   addM('captain', function () { // poręcze z oparciem do unoszenia kolan
