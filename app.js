@@ -1661,7 +1661,7 @@ RENDER.prof = function () {
     `<label class="row press" style="cursor:pointer"><span class="badge xs" style="--c:var(--arms)">${icon('upload')}</span><span class="dt"><b>Wczytaj kopię</b><small>Zastępuje dane w tym telefonie</small></span><input type="file" accept="application/json,.json" id="imp" class="sr"></label>` +
     `<button type="button" class="row press" data-act="wipe"><span class="badge xs" style="--c:var(--bad)">${icon('trash')}</span><span class="dt"><b style="color:var(--bad)">Usuń wszystkie dane</b><small>Historia, waga i ustawienia znikną z tego telefonu</small></span></button></div>`;
   h += `<p class="foot">Dane są zapisane tylko w tym telefonie (pamięć aplikacji z kopią w IndexedDB). Każda osoba, która otworzy aplikację na swoim telefonie, ma własne, oddzielne dane.</p>`;
-  h += `<p class="foot">Plan treningowy ${esc(P.v)} · animacje i opisy przygotowane do tego planu. Mapa mięśni na podstawie react-body-highlighter (MIT, © 2020 GV79). Plan jest ułożony na podstawie publicznych wytycznych treningowych, ale nie był zatwierdzony przez lekarza ani fizjoterapeutę. Ma charakter edukacyjny i nie zastępuje ich porady.</p>`;
+  h += `<p class="foot">Plan treningowy ${esc(P.v)}${window.E3 && E3.MODE ? ' · postać ' + E3.MODE + (E3.MODE !== 'HD' && E3.ERR ? ' (' + esc(E3.ERR) + ')' : '') : ''} · animacje i opisy przygotowane do tego planu. Mapa mięśni na podstawie react-body-highlighter (MIT, © 2020 GV79). Plan jest ułożony na podstawie publicznych wytycznych treningowych, ale nie był zatwierdzony przez lekarza ani fizjoterapeutę. Ma charakter edukacyjny i nie zastępuje ich porady.</p>`;
   $('#v-prof').innerHTML = h;
 };
 function dietCalc() {
@@ -1939,7 +1939,11 @@ function boot() {
     try { if (AC && AC.state !== 'running') AC.resume(); } catch (e) { }
     if (RUN && runEl().classList.contains('on')) requestWake();
   });
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => { });
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    const had = !!navigator.serviceWorker.controller; let done = false; // nowa wersja: odśwież od razu, jeśli nic nie jest otwarte
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !done && !RUN && !stack.length) { done = true; location.reload(); } });
+    navigator.serviceWorker.register('sw.js').catch(() => { });
+  }
 }
 boot();
 

@@ -1413,6 +1413,470 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
 })();
 
 ;
+// ---- gl_classic.js ----
+// Zapasowy silnik z wersji 6.3 (prostsza postać, body.bin bez tekstur): używany, gdy postać HD się nie wczyta.
+// E3 — renderer WebGL2: postać skórowana, sprzęt, podłoga, cienie, tonemapping.
+(function () {
+  'use strict';
+  const { V, Q, M } = E3;
+  const lin = (h) => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => Math.pow(c / 255, 2.2)); };
+  const COMMON = `
+precision highp float;
+precision highp sampler2DShadow;
+uniform vec3 uEye; uniform sampler2DShadow uSM; uniform mat4 uLVP; uniform float uSMt; uniform vec3 uL1; uniform vec2 uRes; uniform float uExp; uniform vec3 uBgT; uniform vec3 uBgB;
+const vec2 PD[12] = vec2[12](vec2(-0.326,-0.406),vec2(-0.840,-0.074),vec2(-0.696,0.457),vec2(-0.203,0.621),vec2(0.962,-0.195),vec2(0.473,-0.480),vec2(0.519,0.767),vec2(0.185,-0.893),vec2(0.507,0.064),vec2(0.896,0.412),vec2(-0.322,-0.933),vec2(-0.792,-0.598));
+float shadowAt(vec3 W, vec3 N, float soft) {
+  float nl = dot(N, uL1);
+  vec4 l = uLVP * vec4(W + N * (0.5 + 1.5 * (1.0 - abs(nl))), 1.0);
+  vec3 c = l.xyz / l.w * 0.5 + 0.5;
+  if (c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0) return 1.0;
+  float s = 0.0;
+  float an = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  mat2 rot = mat2(cos(an), sin(an), -sin(an), cos(an));
+  for (int i = 0; i < 12; i++) s += texture(uSM, vec3(c.xy + rot * PD[i] * uSMt * soft * 9.0, c.z - 0.0016));
+  return s / 12.0;
+}
+vec3 bgCol(vec2 fc) {
+  vec2 uv = fc / uRes;
+  vec3 c = mix(uBgB, uBgT, smoothstep(0.0, 1.0, uv.y));
+  float v = length((uv - vec2(0.5, 0.58)) * vec2(uRes.x / uRes.y, 1.0));
+  c += uBgT * 0.55 * exp(-v * v * 5.0); c *= 1.0 - 0.38 * smoothstep(0.35, 1.2, v);
+  return c;
+}
+vec3 envCol(vec3 d) {
+  vec3 c = mix(vec3(0.05, 0.047, 0.045), vec3(0.24, 0.25, 0.28), smoothstep(-0.3, 0.9, d.y));
+  c += vec3(2.4, 2.35, 2.25) * pow(max(dot(d, normalize(vec3(0.35, 0.85, 0.4))), 0.0), 28.0);
+  c += vec3(0.45, 0.55, 0.85) * pow(max(dot(d, normalize(vec3(-0.65, 0.35, -0.65))), 0.0), 10.0);
+  c += vec3(0.7, 0.7, 0.75) * smoothstep(0.82, 0.86, abs(d.x)) * smoothstep(-0.1, 0.3, d.y) * 0.35;
+  return c;
+}
+vec3 aces(vec3 x) { x *= uExp; return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+vec3 outc(vec3 c) { return pow(aces(c), vec3(1.0 / 2.2)); }
+vec3 lit(vec3 W, vec3 N, vec3 alb, float rough, float metal, float wrap, float sh, float ao) {
+  vec3 Vv = normalize(uEye - W);
+  float NV = max(dot(N, Vv), 0.0);
+  vec3 F0 = mix(vec3(0.04), alb, metal);
+  vec3 dif = alb * (1.0 - metal);
+  vec3 col = vec3(0.0);
+  float shp = mix(180.0, 6.0, rough), sps = mix(1.6, 0.06, rough);
+  { vec3 L = uL1; vec3 H = normalize(L + Vv); float NL = dot(N, L);
+    float d = max((NL + wrap) / (1.0 + wrap), 0.0);
+    vec3 F = F0 + (1.0 - F0) * pow(1.0 - max(dot(H, Vv), 0.0), 5.0);
+    float sp = pow(max(dot(N, H), 0.0), shp) * sps * (shp + 8.0) / 25.0;
+    col += vec3(1.0, 0.955, 0.9) * 2.3 * sh * (dif * d + F * sp * smoothstep(0.0, 0.15, NL)); }
+  { vec3 L = normalize(vec3(-0.8, 0.22, 0.56)); float NL = max((dot(N, L) + wrap) / (1.0 + wrap), 0.0);
+    col += vec3(0.5, 0.6, 0.9) * 0.5 * dif * NL; }
+  { vec3 L = normalize(vec3(0.15, 0.5, -0.85)); vec3 H = normalize(L + Vv); float NL = max(dot(N, L), 0.0);
+    col += vec3(0.75, 0.82, 1.0) * 1.1 * (dif * NL * 0.55 + F0 * pow(max(dot(N, H), 0.0), shp * 0.5) * sps); }
+  vec3 hemi = mix(vec3(0.17, 0.155, 0.145), vec3(0.36, 0.38, 0.43), N.y * 0.5 + 0.5);
+  col += dif * hemi * ao;
+  vec3 R = reflect(-Vv, N);
+  vec3 Fr = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - NV, 5.0);
+  col += envCol(R) * Fr * mix(1.0, 0.04, rough) * (0.3 + 0.7 * sh) * ao;
+  col += vec3(0.22, 0.27, 0.38) * pow(1.0 - NV, 3.0) * 0.5 * (1.0 - metal) * ao;
+  return col;
+}`;
+  const VS_BODY = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec4 aJ; layout(location=3) in vec4 aW; layout(location=4) in vec4 aM; layout(location=5) in float aG; layout(location=6) in float aCv;
+uniform mat4 uB[21]; uniform mat4 uVP; uniform vec2 uHand; uniform vec3 uA[48]; uniform vec4 uSJ[6]; uniform vec4 uSN[6]; uniform vec4 uQ[21]; uniform vec4 uD[21]; uniform float uDQ;
+out vec3 vW; out vec3 vN; out vec3 vAct; out vec3 vR; out float vE; out float vG; out vec2 vDbg; out float vCv; out vec3 vRN;
+float bw(float b) { return (abs(aJ.x - b) < 0.5 ? aW.x : 0.0) + (abs(aJ.y - b) < 0.5 ? aW.y : 0.0) + (abs(aJ.z - b) < 0.5 ? aW.z : 0.0) + (abs(aJ.w - b) < 0.5 ? aW.w : 0.0); }
+// miękki kontakt w zgięciach (jak E3.SK.softFix)
+void soft(int i, float wa, float wb, inout vec3 p, inout vec3 n) {
+  float k = uSJ[i].w; if (k <= 0.0 || wa + wb < 0.75) return;
+  bool prox = wa >= wb; float side = uSN[i].w; if (prox && side != 0.0 && aP.x * side < -1.5) return;
+  vec3 m = uSN[i].xyz; float d = dot(p - uSJ[i].xyz, m);
+  float c = prox ? max(0.0, 0.15 - d) : min(0.0, -0.15 - d);
+  if (c != 0.0) { p += m * c * k; n = normalize(mix(normalize(n), prox ? -m : m, clamp(abs(c) * k / 2.5, 0.0, 0.85))); }
+}
+void main() {
+  mat4 m = uB[int(aJ.x + 0.5)] * aW.x + uB[int(aJ.y + 0.5)] * aW.y + uB[int(aJ.z + 0.5)] * aW.z + uB[int(aJ.w + 0.5)] * aW.w;
+  vG = aG; vCv = aCv; vRN = aN;
+  vec4 w = m * vec4(aP, 1.0);
+  vec3 p = w.xyz, nn = mat3(m) * aN;
+  { // mieszanie kwaternionów dualnych: bez "zapadania się" bioder i barków przy dużych zgięciach
+    int j0 = int(aJ.x + 0.5), j1 = int(aJ.y + 0.5), j2 = int(aJ.z + 0.5), j3 = int(aJ.w + 0.5);
+    vec4 q0 = uQ[j0]; vec4 q = q0 * aW.x, d = uD[j0] * aW.x;
+    float s1 = dot(q0, uQ[j1]) < 0.0 ? -aW.y : aW.y, s2 = dot(q0, uQ[j2]) < 0.0 ? -aW.z : aW.z, s3 = dot(q0, uQ[j3]) < 0.0 ? -aW.w : aW.w;
+    q += uQ[j1] * s1 + uQ[j2] * s2 + uQ[j3] * s3; d += uD[j1] * s1 + uD[j2] * s2 + uD[j3] * s3;
+    float len = length(q); q /= len; d /= len;
+    vec3 dp = aP + 2.0 * cross(q.xyz, cross(q.xyz, aP) + q.w * aP) + 2.0 * (q.w * d.xyz - d.w * q.xyz + cross(q.xyz, d.xyz));
+    vec3 dn = aN + 2.0 * cross(q.xyz, cross(q.xyz, aN) + q.w * aN);
+    p = mix(p, dp, uDQ); nn = normalize(mix(nn, dn, uDQ));
+  }
+  float trunk = bw(0.0) + bw(1.0) + bw(2.0);
+  soft(0, trunk, bw(13.0), p, nn); soft(1, trunk, bw(16.0), p, nn);
+  soft(2, bw(13.0), bw(14.0), p, nn); soft(3, bw(16.0), bw(17.0), p, nn);
+  soft(4, bw(6.0), bw(7.0), p, nn); soft(5, bw(10.0), bw(11.0), p, nn);
+  w = vec4(p, 1.0);
+  vW = p; vN = nn; vR = aP; { float sh = smoothstep(56.0, 58.0, aP.y) * (1.0 - smoothstep(97.0, 98.0, aP.y)) * step(abs(aP.x), 24.0); p += nn * sh * mix(1.0, 0.35, smoothstep(80.0, 95.0, aP.y)); w = vec4(p, 1.0); vW = p; }
+  int i0 = int(aM.x + 0.5), i1 = int(aM.z + 0.5);
+  vAct = uA[i0] * aM.y + uA[i1] * aM.w;
+  vE = aM.y; vDbg = vec2(aM.x, aM.y);
+  bool hide = (aG > 0.5 && aG < 1.5 && uHand.x > 0.5) || (aG > 1.5 && aG < 2.5 && uHand.x < 0.5) || (aG > 2.5 && aG < 3.5 && uHand.y > 0.5) || (aG > 3.5 && uHand.y < 0.5);
+  gl_Position = hide ? vec4(0.0, 0.0, 2.0, 1.0) : uVP * w;
+}`;
+  const FS_BODY = `#version 300 es
+${COMMON}
+in vec3 vW; in vec3 vN; in vec3 vAct; in vec3 vR; in float vE; in float vG; in vec2 vDbg; in float vCv; in vec3 vRN;
+uniform float uDebug;
+uniform vec3 uSkin; uniform vec3 uCp; uniform vec3 uCs; uniform vec3 uCt; uniform float uTime; uniform float uPulse; uniform float uHi;
+out vec4 o;
+float h3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float ns(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y), mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }
+float el(vec2 p, vec2 c, vec2 r) { return length((p - c) / r); }
+vec3 bump(vec3 N, float hh, float k) { vec3 dx = dFdx(vW), dy = dFdy(vW); vec3 r1 = cross(dy, N), r2 = cross(N, dx); float det = dot(dx, r1); vec3 g = sign(det) * (dFdx(hh) * r1 + dFdy(hh) * r2); return normalize(abs(det) * N - k * g + 1e-9 * N); }
+void main() {
+  vec3 N = normalize(vN); if (!gl_FrontFacing) N = -N;
+  float ax = abs(vR.x); vec3 r0 = vR;
+  float px = length(fwidth(vR)); float det = 1.0 - smoothstep(0.35, 1.2, px); // drobne szczegóły gasną z odległością
+  // --- skóra
+  float n1 = ns(vR * 0.35), n2 = ns(vR * 1.7);
+  vec3 a = uSkin * (0.93 + 0.14 * n1) * (0.97 + 0.06 * n2 * det);
+  a = mix(a, a * vec3(1.05, 0.86, 0.8), 0.35 * smoothstep(0.45, 0.8, ns(vR * 0.12 + 4.0)));
+  float rough = 0.7, wrap = 0.34, cl = 0.0, skin = 1.0, mth = 0.0, hemK = 0.0;
+  float cav = (vCv - 0.5) * 2.0; // + zagłębienie, - wypukłość
+  cav *= 1.0 - 0.7 * smoothstep(38.0, 43.0, r0.y) * (1.0 - smoothstep(54.0, 58.0, r0.y)); // rzepka bez ciemnych plam
+  a *= mix(vec3(1.0), vec3(0.74, 0.56, 0.5), clamp(cav * 1.6, 0.0, 0.75));
+  a *= 1.0 + clamp(-cav, 0.0, 0.4) * 0.12;
+  bool head = r0.y > 148.0 && ax < 12.0;
+  if (head) {
+    vec2 f = vec2(ax, r0.y); float fr = smoothstep(8.0, 11.0, r0.z);
+    float lip = (1.0 - smoothstep(0.8, 1.05, el(f, vec2(0.0, 156.4), vec2(2.5, 0.95)))) * step(14.0, r0.z);
+    a = mix(a, uSkin * vec3(0.78, 0.5, 0.47), lip * 0.75);
+    float ml = (1.0 - smoothstep(0.05, 0.17, abs(r0.y - 156.12 + 0.03 * ax * ax))) * (1.0 - smoothstep(2.3, 2.7, ax)) * step(13.0, r0.z);
+    float mi = smoothstep(0.25, 0.5, 16.15 - 0.11 * ax * ax - r0.z) * step(ax, 2.5) * step(155.2, r0.y) * step(r0.y, 157.0) * step(4.0, r0.z);
+    mth = max(ml, mi); rough = mix(rough, 1.0, mth);
+    float beard = smoothstep(1.0, 0.72, el(f, vec2(0.0, 153.6), vec2(7.6, 6.2))) * smoothstep(3.0, 6.0, r0.z) * smoothstep(149.8, 151.5, r0.y);
+    a = mix(a, a * vec3(0.72, 0.7, 0.72), beard * 0.5 * (1.0 - lip));
+    vec3 ec0 = vec3(ax, r0.yz) - vec3(3.12, 163.4, 13.6); float eye = 1.0 - smoothstep(1.6, 1.67, length(ec0)); // sama gałka, bez powiek
+    vec2 ep = f - vec2(3.2, 163.36), ic = f - vec2(3.12, 163.38); float ir = length(ic);
+    float iris = 1.0 - smoothstep(0.52, 0.6, ir), pup = 1.0 - smoothstep(0.2, 0.26, ir);
+    vec3 ec = mix(vec3(0.34, 0.31, 0.29), vec3(0.07, 0.038, 0.02) * (1.0 + 1.3 * smoothstep(0.22, 0.5, ir)), iris); ec = mix(ec, vec3(0.004), pup);
+    ec *= mix(1.0, 0.5, smoothstep(163.45, 163.75, r0.y));
+    ec += vec3(0.45) * (1.0 - smoothstep(0.06, 0.1, length(ic - vec2(0.15, 0.15))));
+    float lash = (1.0 - smoothstep(0.92, 1.12, length(ep / vec2(1.75, 0.62)))) * fr * (1.0 - eye);
+    a = mix(a, a * 0.3, lash * smoothstep(163.3, 163.7, r0.y)); a = mix(a, a * 0.8, lash * 0.5); a = mix(a, ec, eye); rough = mix(rough, 0.6, eye);
+    float bl = 165.55 + 0.35 * sin(clamp((ax - 1.3) / 4.2, 0.0, 1.0) * 2.6);
+    float brow = smoothstep(0.62, 0.3, abs(r0.y - bl) * mix(1.0, 1.7, smoothstep(3.0, 5.6, ax))) * smoothstep(1.1, 1.8, ax) * (1.0 - smoothstep(5.0, 5.8, ax)) * fr;
+    a = mix(a, vec3(0.035, 0.022, 0.015), brow * 0.85);
+    vec3 q = (r0 - vec3(0.0, 152.0, 4.0)) / 1.035 + vec3(0.0, 152.0, 4.0); float hz = q.z, hx = abs(q.x);
+    float line = 169.2 - 5.4 * (1.0 - smoothstep(5.0, 9.5, hz)) - 6.0 * (1.0 - smoothstep(-3.8, -0.6, hz));
+    float side = 1.0 - smoothstep(7.0, 10.5, hz), w = mix(1.1, 2.8, side);
+    float grain = 0.6 * ns(r0 * vec3(4.0, 2.0, 4.0)) + 0.4 * ns(r0 * vec3(9.0, 4.0, 9.0));
+    float hr = smoothstep(-0.2 * w, w, q.y - line + (grain - 0.5) * 0.6);
+    hr *= 1.0 - step(8.2, hx) * step(q.y, 165.0) * step(-2.5, hz); // uszy bez włosów
+    float st = 0.6 * ns(vec3(r0.x * 7.0, r0.y * 2.2, r0.z * 4.0)) + 0.4 * ns(r0 * 11.0);
+    a = mix(a, vec3(0.024, 0.015, 0.011) * (0.6 + 0.8 * st), hr * 0.97); rough = mix(rough, 1.0, hr); skin *= 1.0 - max(hr, eye);
+    if (hr > 0.5) N = bump(N, st * det * 0.18, 0.3);
+  }
+  // --- spodenki
+  float edge = 57.6 + 0.25 * sin(r0.z * 0.9);
+  float sho = smoothstep(edge - 0.12, edge + 0.12, r0.y) * (1.0 - smoothstep(97.4, 97.6, r0.y)) * step(ax, 24.0);
+  if (sho > 0.0) {
+    vec3 c0 = vec3(0.021, 0.025, 0.036);
+    float band = smoothstep(93.6, 93.8, r0.y); float hem = 1.0 - smoothstep(edge + 1.5, edge + 1.7, r0.y);
+    c0 = mix(c0, vec3(0.036, 0.042, 0.058), max(band, hem * 0.6));
+    hemK = sho * max(hem, band * 0.7);
+    float side = (1.0 - smoothstep(0.8, 1.0, abs(r0.z - 3.2 + (r0.y - 75.0) * 0.03))) * step(9.0, ax) * (1.0 - band);
+    c0 = mix(c0, vec3(0.33, 0.35, 0.4), side * 0.85);
+    float fold = ns(vec3(r0.x * 0.3, r0.y * 0.1 + r0.x * 0.05, r0.z * 0.3)) * 1.4 + 0.35 * ns(vec3(r0.x * 0.35, r0.y * 0.42, r0.z * 0.35)); a = a;
+    N = mix(N, bump(N, fold, 0.8), 0.8 * (1.0 - band)); a = mix(a, c0, sho); rough = mix(rough, 0.86, sho); cl = sho;
+  }
+  // --- buty i skarpety
+  float fx = step(r0.y, 14.0) * step(ax, 26.0);
+  if (fx > 0.0) {
+    float sock = 1.0 - smoothstep(12.0, 12.2, r0.y);
+    float top = 7.6 + smoothstep(6.0, -3.0, r0.z) * 1.6; float shoe = 1.0 - smoothstep(top - 0.08, top + 0.08, r0.y);
+    a = mix(a, vec3(0.62, 0.63, 0.65) * (0.9 + 0.1 * sin(r0.y * 14.0) * det), sock); rough = mix(rough, 0.9, sock); cl = max(cl, sock);
+    vec3 c1 = vec3(0.055, 0.062, 0.08); float sh0 = mix(2.35, 0.75, smoothstep(14.0, 20.0, r0.z)); float sole = 1.0 - smoothstep(sh0 - 0.07, sh0 + 0.08, r0.y);
+    float lace = step(7.0, r0.z) * step(r0.z, 13.5) * step(2.6, r0.y) * step(ax, 25.0) * smoothstep(0.55, 0.75, sin(r0.z * 4.6)) * (1.0 - smoothstep(2.2, 2.7, abs(ax - 20.4))) * smoothstep(0.35, 0.6, vRN.y);
+    c1 = mix(c1, vec3(0.6), lace); c1 = mix(c1, vec3(0.68, 0.69, 0.7), sole);
+    a = mix(a, c1, shoe); rough = mix(rough, mix(0.66, 0.5, sole), shoe);
+  }
+  // --- praca mięśni
+  float hi0 = uHi * (1.0 - fx);
+  float pri = smoothstep(0.24, 0.5, vAct.x) * hi0, sec = smoothstep(0.22, 0.62, vAct.y) * hi0, st = smoothstep(0.22, 0.62, vAct.z) * hi0;
+  float fib = 0.86 + 0.28 * ns(vec3(r0.x * 2.6, r0.y * 0.45, r0.z * 2.6)) * det;
+  float ph = (vR.x * 0.55 + vR.y + vR.z * 0.35) / 3.2 - uTime * 0.45;
+  float stripe = smoothstep(0.3, 0.7, abs(fract(ph) * 2.0 - 1.0));
+  vec3 cp = uCp * uCp * 0.35 + uCp * 0.65;
+  if (r0.y > 40.0 && r0.y < 57.6) pri *= smoothstep(0.5, 0.95, vAct.x); // przy kolanie bez rozlanej plamy
+  float vis = mix(0.93, 0.72, cl) * (1.0 - 0.85 * hemK); cp *= mix(0.72, 1.0, cl);
+  a = mix(a, mix(a, cp * 0.8 * fib, 0.5), sec);
+  a = mix(a, cp * fib * mix(vec3(1.0), vec3(0.55), clamp(cav * 1.6, 0.0, 0.8)), pri * vis);
+  a = mix(a, mix(uCt * 0.3, uCt * 0.9, stripe), st * 0.8);
+  if (uDebug > 0.5) { float id = floor(vDbg.x + 0.5); float hh = fract(id * 0.618034); vec3 pc = clamp(abs(fract(hh + vec3(0.0, 2.0/3.0, 1.0/3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0); a = mix(uSkin, pc * pc, step(0.5, id) * vDbg.y); }
+  float sh = mix(1.0, shadowAt(vW, N, 1.0), 0.78);
+  float ao = clamp(1.0 - max(cav, 0.0) * 0.9, 0.45, 1.0);
+  { vec3 v = normalize(uEye - vW); float bk = smoothstep(0.2, 0.45, -dot(N, v)); a *= 1.0 - 0.8 * bk; N = normalize(mix(N, v, bk)); } // wnętrze ust itp. nie świeci
+  a *= 1.0 - 0.85 * mth;
+  vec3 c = lit(vW, N, a, rough, 0.0, mix(0.1, wrap, skin * (1.0 - cl)), sh, ao * (1.0 - 0.8 * mth));
+  // rozpraszanie światła w skórze: cieplejszy terminator
+  float nl = dot(N, uL1); c += a * vec3(0.5, 0.13, 0.07) * (1.0 - cl) * skin * smoothstep(-0.35, 0.05, nl) * (1.0 - smoothstep(0.05, 0.45, nl)) * 0.55;
+  c += cp * pri * (0.03 + 0.1 * uPulse);
+  o = vec4(outc(c), 1.0);
+}`;
+  const VS_GEAR = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec4 aC;
+uniform mat4 uM; uniform mat4 uVP;
+out vec3 vW; out vec3 vN; out vec4 vC;
+void main() { vec4 w = uM * vec4(aP, 1.0); vW = w.xyz; vN = mat3(uM) * aN; vC = aC; gl_Position = uVP * w; }`;
+  const FS_GEAR = `#version 300 es
+${COMMON}
+in vec3 vW; in vec3 vN; in vec4 vC;
+uniform vec4 uTint;
+out vec4 o;
+void main() {
+  vec3 N = normalize(vN); if (dot(N, uEye - vW) < 0.0) N = -N;
+  float k = vC.a; vec3 a = mix(vC.rgb, pow(uTint.rgb, vec3(2.2)), step(0.001, uTint.a));
+  float rough = k > 0.9 ? 0.22 : (k > 0.6 ? 0.42 : (k > 0.25 ? 0.82 : 0.5));
+  float metal = k > 0.9 ? 1.0 : 0.0;
+  float sh = shadowAt(vW, N, 1.0);
+  vec3 c = lit(vW, N, a, rough, metal, 0.05, sh, 1.0);
+  o = vec4(outc(c), 1.0);
+}`;
+  const VS_DEPTH_GEAR = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aP; uniform mat4 uM; uniform mat4 uVP;
+void main() { gl_Position = uVP * (uM * vec4(aP, 1.0)); }`;
+  const FS_DEPTH = `#version 300 es
+precision mediump float; out vec4 o; void main() { o = vec4(1.0); }`;
+  const VS_FLOOR = `#version 300 es
+precision highp float;
+layout(location=0) in vec2 aP; uniform mat4 uVP; uniform vec3 uFC; uniform float uFR;
+out vec3 vW;
+void main() { vW = vec3(uFC.x + aP.x * uFR, uFC.y, uFC.z + aP.y * uFR); gl_Position = uVP * vec4(vW, 1.0); }`;
+  const FS_FLOOR = `#version 300 es
+${COMMON}
+in vec3 vW; uniform vec3 uFC; uniform float uFR; uniform float uGrid;
+out vec4 o;
+void main() {
+  vec3 bg = bgCol(gl_FragCoord.xy);
+  float r = length(vW.xz - uFC.xz);
+  float fade = 1.0 - smoothstep(uFR * 0.18, uFR * 0.62, r);
+  vec2 gp = vW.xz / 100.0; vec2 gw = fwidth(gp);
+  vec2 g = abs(fract(gp + 0.5) - 0.5) / max(gw, vec2(0.004));
+  float line = (1.0 - min(min(g.x, g.y), 1.0)) * (1.0 - smoothstep(0.05, 0.3, max(gw.x, gw.y)));
+  float sh = shadowAt(vW, vec3(0.0, 1.0, 0.0), 1.6);
+  vec2 sp = floor(vW.xz * 2.6); float hs = fract(sin(dot(sp, vec2(12.9898, 78.233))) * 43758.5453);
+  float spk = step(0.975, hs) * 0.6 * (1.0 - smoothstep(0.4, 1.1, length(fwidth(vW.xz))));
+  vec3 base = vec3(0.06, 0.064, 0.074) * (1.0 - 0.35 * line * uGrid) + vec3(0.07, 0.08, 0.1) * spk;
+  vec3 c = base * (0.3 + 0.95 * sh);
+  vec3 vv = normalize(uEye - vW); vec3 hh = normalize(uL1 + vv); c += vec3(0.05) * pow(max(hh.y, 0.0), 40.0) * sh;
+  o = vec4(mix(bg, outc(c), fade), 1.0);
+}`;
+  const VS_BG = `#version 300 es
+precision highp float; const vec2 P[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+void main() { gl_Position = vec4(P[gl_VertexID], 0.9999, 1.0); }`;
+  const FS_BG = `#version 300 es
+${COMMON}
+out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
+
+  function Renderer(canvas, opt) {
+    opt = opt || {};
+    this.canvas = canvas;
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, premultipliedAlpha: false, preserveDrawingBuffer: !!opt.preserve, powerPreference: 'high-performance', depth: true, stencil: false });
+    if (!gl) throw new Error('WebGL2 niedostępny');
+    this.gl = gl; this.meshes = {}; this.smSize = opt.shadow || 2048;
+    this.bg = { t: [0.165, 0.185, 0.225], b: [0.085, 0.095, 0.115] };
+    this.skin = lin(opt.skin || '#A9714F');
+    this.exposure = 0.9; this.noSoft = new Float32Array(24); this.res = opt.res; this.bodyData = opt.body || null;
+    this._init();
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; }, false);
+    canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.meshes = {}; this.lru = new Map(); this.snap = null; this._init(); if (this.onrestore) this.onrestore(); }, false);
+  }
+  Renderer.lin = lin;
+  Renderer.prototype._prog = function (vs, fs) {
+    const gl = this.gl;
+    const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o) + '\n' + s.split('\n').map((l, i) => (i + 1) + ': ' + l).join('\n')); return o; };
+    const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) { const inf = gl.getActiveUniform(p, i); const nm = inf.name.replace(/\[0\]$/, ''); u[nm] = gl.getUniformLocation(p, inf.name); }
+    return { p, u };
+  };
+  Renderer.prototype._init = function () {
+    const gl = this.gl;
+    this.P = {
+      body: this._prog(VS_BODY, FS_BODY), bodyD: this._prog(VS_BODY, FS_DEPTH), gear: this._prog(VS_GEAR, FS_GEAR), gearD: this._prog(VS_DEPTH_GEAR, FS_DEPTH),
+      floor: this._prog(VS_FLOOR, FS_FLOOR), bg: this._prog(VS_BG, FS_BG)
+    };
+    // ciało
+    const b = this.bodyData; this.bodyCount = b.count; this.bodyType = b.idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
+    this.bodyVao = this._vao([[b.pos, 3], [b.nor, 3], [b.bj, 4], [b.bw, 4], [b.mu, 4], [b.gr, 1], [b.cv, 1]], b.idx);
+    // podłoga
+    const fq = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]);
+    this.floorVao = gl.createVertexArray(); gl.bindVertexArray(this.floorVao);
+    const fb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, fb); gl.bufferData(gl.ARRAY_BUFFER, fq, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    this.emptyVao = gl.createVertexArray();
+    gl.bindVertexArray(null);
+    // mapa cieni
+    const S = this.smSize;
+    this.smTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.smTex);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, S, S);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+    this.smFbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, this.smFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.smTex, 0);
+    gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.unitCyl = this.mesh('__cyl', () => { const g = new E3.GEAR.Geo(); const c = E3.GEAR.prim.cyl(1, 1, 12, true, 0); g.push(c.pos, c.nor, c.idx, [1, 1, 1, 0.66]); return g; });
+    this.unitSph = this.mesh('__sph', () => { const g = new E3.GEAR.Geo(); const c = E3.GEAR.prim.sph(1, 14); g.push(c.pos, c.nor, c.idx, [1, 1, 1, 0.66]); return g; });
+  };
+  Renderer.prototype._vao = function (attrs, idx) {
+    const gl = this.gl, vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+    vao._bufs = [];
+    attrs.forEach(([data, n], i) => { const bf = gl.createBuffer(); vao._bufs.push(bf); gl.bindBuffer(gl.ARRAY_BUFFER, bf); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 0, 0); });
+    const ib = gl.createBuffer(); vao._bufs.push(ib); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+    gl.bindVertexArray(null); return vao;
+  };
+  // siatka sprzętu z cache (klucz -> funkcja zwracająca Geo)
+  Renderer.prototype.mesh = function (key, make) {
+    if (!this.lru) this.lru = new Map();
+    if (this.meshes[key]) { if (key[0] !== '_') { this.lru.delete(key); this.lru.set(key, 1); } return this.meshes[key]; }
+    const g = make(); const a = g.arrays ? g.arrays() : g;
+    let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+    for (let i = 0; i < a.pos.length; i += 3) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], a.pos[i + k]); mx[k] = Math.max(mx[k], a.pos[i + k]); }
+    const m = { vao: this._vao([[a.pos, 3], [a.nor, 3], [a.col, 4]], a.idx), count: a.count, type: a.idx instanceof Uint32Array ? this.gl.UNSIGNED_INT : this.gl.UNSIGNED_SHORT, mn, mx };
+    this.meshes[key] = m;
+    if (key[0] !== '_') { // LRU: zwalnianie rzadko używanych siatek sprzętu z pamięci GPU
+      this.lru.set(key, 1);
+      while (this.lru.size > 48) { const old = this.lru.keys().next().value; this.lru.delete(old); const om = this.meshes[old]; delete this.meshes[old]; if (om && om.vao) { const gl = this.gl; (om.vao._bufs || []).forEach((b) => gl.deleteBuffer(b)); gl.deleteVertexArray(om.vao); } }
+    }
+    return m;
+  };
+  Renderer.prototype._common = function (pr, f) {
+    const gl = this.gl, u = pr.u;
+    if (u.uEye) gl.uniform3fv(u.uEye, f.eye);
+    if (u.uLVP) gl.uniformMatrix4fv(u.uLVP, false, f.lvp);
+    if (u.uSMt) gl.uniform1f(u.uSMt, 1 / this.smSize);
+    if (u.uL1) gl.uniform3fv(u.uL1, f.L1);
+    if (u.uRes) gl.uniform2f(u.uRes, f.w, f.h);
+    if (u.uExp) gl.uniform1f(u.uExp, this.exposure);
+    if (u.uBgT) gl.uniform3fv(u.uBgT, this.bg.t);
+    if (u.uBgB) gl.uniform3fv(u.uBgB, this.bg.b);
+    if (u.uSM) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.smTex); gl.uniform1i(u.uSM, 0); }
+    if (u.uVP) gl.uniformMatrix4fv(u.uVP, false, f.vp);
+  };
+  // scene: {bones, hand:[l,r], act(Float32Array 72), cp, cs, ct, items:[{mesh, m, tint}], center, radius, time, pulse, hi}
+  // cam: {eye, target, fov}
+  Renderer.prototype.render = function (scene, cam, w, h, fbo) {
+    const gl = this.gl; if (this.lost) return;
+    const L1 = V.norm([0.42, 0.86, 0.5]);
+    const C = scene.center, R = scene.radius * 1.15;
+    const leye = V.add(C, V.mul(L1, R * 2));
+    const lview = M.look(leye, C, Math.abs(L1[1]) > 0.95 ? [0, 0, 1] : [0, 1, 0]);
+    const lproj = M.ortho(-R, R, -R, R, R * 0.2, R * 4);
+    const lvp = M.mul(lproj, lview);
+    const view = M.look(cam.eye, cam.target, [0, 1, 0]);
+    const near = Math.max(5, V.dist(cam.eye, cam.target) - scene.radius * 2.5), far = V.dist(cam.eye, cam.target) + scene.radius * 6 + 400;
+    const proj = M.persp(cam.fov || 30, w / h, near, far);
+    const vp = M.mul(proj, view);
+    const f = { eye: cam.eye, lvp, L1, w, h, vp };
+    // 1) cienie
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.smFbo); gl.viewport(0, 0, this.smSize, this.smSize);
+    gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.disable(gl.CULL_FACE); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3);
+    this._drawBody(this.P.bodyD, scene, { vp: lvp });
+    this._drawItems(this.P.gearD, scene, { vp: lvp }, true);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    // 2) obraz
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo || null); gl.viewport(0, 0, w, h);
+    gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.depthMask(false); gl.disable(gl.DEPTH_TEST);
+    gl.useProgram(this.P.bg.p); this._common(this.P.bg, f); gl.bindVertexArray(this.emptyVao); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
+    if (scene.floor !== false) {
+      const fp = this.P.floor; gl.useProgram(fp.p); this._common(fp, f);
+      const fy = scene.floorY || 0;
+      gl.uniform3f(fp.u.uFC, C[0], fy, C[2]); gl.uniform1f(fp.u.uFR, Math.max(260, scene.radius * 4)); gl.uniform1f(fp.u.uGrid, scene.grid == null ? 1 : scene.grid);
+      gl.bindVertexArray(this.floorVao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    this._drawItems(this.P.gear, scene, f, false);
+    this._drawBody(this.P.body, scene, f);
+    gl.bindVertexArray(null);
+  };
+  Renderer.prototype._drawBody = function (pr, scene, f) {
+    const gl = this.gl, u = pr.u; gl.useProgram(pr.p);
+    if (f.lvp) this._common(pr, f); else gl.uniformMatrix4fv(u.uVP, false, f.vp);
+    gl.uniformMatrix4fv(u.uB, false, scene.bones);
+    if (u.uQ) { gl.uniform4fv(u.uQ, scene.dq.q); gl.uniform4fv(u.uD, scene.dq.d); gl.uniform1f(u.uDQ, scene.dqMix == null ? 0.7 : scene.dqMix); }
+    if (u.uSJ) { gl.uniform4fv(u.uSJ, scene.soft ? scene.soft.J4 : this.noSoft); if (scene.soft) gl.uniform4fv(u.uSN, scene.soft.N4); }
+    gl.uniform2f(u.uHand, scene.hand[0], scene.hand[1]);
+    gl.uniform3fv(u.uA, scene.act);
+    if (u.uSkin) {
+      gl.uniform3fv(u.uSkin, scene.skin || this.skin); gl.uniform3fv(u.uCp, scene.cp); gl.uniform3fv(u.uCs, scene.cs); gl.uniform3fv(u.uCt, scene.ct);
+      gl.uniform1f(u.uTime, scene.time || 0); gl.uniform1f(u.uPulse, scene.pulse || 0); gl.uniform1f(u.uHi, scene.hi == null ? 1 : scene.hi); if (u.uDebug) gl.uniform1f(u.uDebug, scene.debug ? 1 : 0);
+    }
+    gl.bindVertexArray(this.bodyVao); gl.drawElements(gl.TRIANGLES, this.bodyCount, this.bodyType, 0);
+  };
+  Renderer.prototype._drawItems = function (pr, scene, f, depth) {
+    const gl = this.gl, u = pr.u; gl.useProgram(pr.p);
+    if (!depth) this._common(pr, f); else gl.uniformMatrix4fv(u.uVP, false, f.vp);
+    for (const it of scene.items) {
+      if (depth && it.noShadow) continue;
+      gl.uniformMatrix4fv(u.uM, false, it.m);
+      if (u.uTint) gl.uniform4fv(u.uTint, it.tint || [0, 0, 0, 0]);
+      gl.bindVertexArray(it.mesh.vao); gl.drawElements(gl.TRIANGLES, it.mesh.count, it.mesh.type, 0);
+    }
+  };
+  // render do bufora poza ekranem i skopiowanie do canvasu 2D (miniatury)
+  Renderer.prototype.snapshot = function (scene, cam, w, h, ctx2d) {
+    const gl = this.gl;
+    if (!this.snap || this.snap.w !== w || this.snap.h !== h) {
+      if (this.snap) { gl.deleteFramebuffer(this.snap.fbo); gl.deleteFramebuffer(this.snap.res); gl.deleteRenderbuffer(this.snap.rbC); gl.deleteRenderbuffer(this.snap.rbD); gl.deleteRenderbuffer(this.snap.rbR); }
+      const s = { w, h };
+      const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES));
+      s.fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, s.fbo);
+      s.rbC = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, s.rbC); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, w, h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, s.rbC);
+      s.rbD = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, s.rbD); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, s.rbD);
+      s.res = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, s.res);
+      s.rbR = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, s.rbR); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, s.rbR);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      s.px = new Uint8Array(w * h * 4); s.img = new ImageData(w, h);
+      this.snap = s;
+    }
+    const s = this.snap;
+    this.render(scene, cam, w, h, s.fbo);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, s.fbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, s.res);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, s.res);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, s.px);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const d = s.img.data, row = w * 4;
+    for (let y = 0; y < h; y++) d.set(s.px.subarray((h - 1 - y) * row, (h - y) * row), y * row);
+    ctx2d.putImageData(s.img, 0, 0);
+  };
+  // siatka postaci z pliku binarnego (body.bin z e3d/mh/build.js)
+  function parseBody(buf) {
+    const h = new Uint32Array(buf, 0, 4); if (h[0] !== 0x45334231) throw new Error('Zły plik modelu');
+    const nv = h[1], ni = h[2]; let o = 16;
+    const take = (T, n, bytes) => { const a = new T(buf, o, n); o += Math.ceil(n * bytes / 4) * 4; return a; };
+    const pos = take(Float32Array, nv * 3, 4), n16 = take(Int16Array, nv * 3, 2), bj8 = take(Uint8Array, nv * 4, 1), bw8 = take(Uint8Array, nv * 4, 1), mu8 = take(Uint8Array, nv * 4, 1), gr8 = take(Uint8Array, nv, 1);
+    const idx = take(Uint16Array, ni, 2);
+    const cv = new Float32Array(nv).fill(0.5); if (buf.byteLength >= o + nv) { const c8 = new Uint8Array(buf, o, nv); for (let i = 0; i < nv; i++) cv[i] = c8[i] / 255; }
+    const nor = new Float32Array(nv * 3), bj = new Float32Array(nv * 4), bw = new Float32Array(nv * 4), mu = new Float32Array(nv * 4), gr = new Float32Array(nv);
+    for (let i = 0; i < nv * 3; i++) nor[i] = n16[i] / 32767;
+    for (let i = 0; i < nv * 4; i++) { bj[i] = bj8[i]; bw[i] = bw8[i] / 255; mu[i] = (i & 1) ? mu8[i] / 255 : mu8[i]; }
+    if (E3.SK && E3.SK.toeSplit) E3.SK.toeSplit(pos, bj, bw, nv, 1);
+    for (let i = 0; i < nv; i++) gr[i] = gr8[i];
+    return { pos: new Float32Array(pos), nor, bj, bw, mu, gr, cv, idx: new Uint16Array(idx), count: ni };
+  }
+  const E3C = {};
+  E3C.loadBody = function (url) { return fetch(url || 'body.bin').then((r) => { if (!r.ok) throw new Error('Brak modelu 3D'); return r.arrayBuffer(); }).then(parseBody); };
+  E3C.Renderer = Renderer; E3.CLASSIC = E3C;
+})();
+
+;
 // ---- gl.js ----
 // E3 — renderer WebGL2: postać skórowana, sprzęt, podłoga, cienie, tonemapping.
 (function () {
@@ -1829,9 +2293,12 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
     return { pos, nor, bj, bw, mu, gr: Float32Array.from(gr8), pt: Float32Array.from(pt8), uv, idx, count: ni };
   }
   function loadTex(url) {
-    return get(url).then((r) => r.blob()).then((b) => new Promise((ok, no) => { const im = new Image(), u = URL.createObjectURL(b); im.onload = () => { URL.revokeObjectURL(u); ok(im); }; im.onerror = () => no(new Error('Brak tekstury postaci')); im.src = u; }));
+    return get(url).then((r) => r.blob()).then((b) => new Promise((ok, no) => { const im = new Image(), u = URL.createObjectURL(b); im.onload = () => { const end = () => { setTimeout(() => URL.revokeObjectURL(u), 60000); ok(im); }; im.decode ? im.decode().then(end, end) : end(); }; im.onerror = () => no(new Error('Brak tekstury postaci')); im.src = u; }));
   }
-  function get(url) { return fetch(url).then((r) => { if (!r.ok) throw new Error('Brak modelu 3D'); return r; }); }
+  function get(url, n) { // słaby zasięg: do 3 prób
+    return fetch(url).then((r) => { if (!r.ok) throw new Error('plik ' + url.split('?')[0] + ': ' + r.status); return r; })
+      .catch((e) => { if ((n || 0) >= 2) throw e; return new Promise((k) => setTimeout(k, 700 * ((n || 0) + 1))).then(() => get(url, (n || 0) + 1)); });
+  }
   E3.parseBody = parseBody;
   E3.loadBody = function () { const u = (f) => (E3.BODY_DIR || '') + f + (E3.BODY_Q || '');
     return Promise.all([get(u('body_hd.bin')).then((r) => r.arrayBuffer()).then(parseBody), loadTex(u('body_c.webp')), loadTex(u('body_n.webp')), loadTex(u('body_o.webp'))]).then(([b, c, n, o]) => { b.tex = [c, n, o]; return b; }); };
@@ -2261,9 +2728,15 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
   function buildBody() { return E3.loadBody(); }
   E3.ready = function () {
     if (readyP) return readyP;
-    readyP = buildBody().then((body) => {
+    const start = (K, body) => {
       const cv = document.createElement('canvas'); cv.className = 'e3v-cv';
-      R = new E3.Renderer(cv, { body });
+      const r = new K(cv, { body }); const er = r.gl.getError(); if (er === r.gl.OUT_OF_MEMORY) throw new Error('za mało pamięci'); return r;
+    };
+    readyP = buildBody().then((body) => { const r = start(E3.Renderer, body); E3.MODE = 'HD'; return r; }).catch((e) => {
+      E3.ERR = String((e && e.message) || e).slice(0, 160); // zapasowo prostsza postać
+      return E3.CLASSIC.loadBody((E3.BODY_CLASSIC || 'body.bin') + (E3.BODY_Q || '')).then((body) => { const r = start(E3.CLASSIC.Renderer, body); E3.MODE = 'prosta'; return r; });
+    }).then((r0) => {
+      R = r0;
       R.onrestore = () => { VIEWERS.forEach((v) => { v.camS = null; v._kick(true); }); };
       E3.R = R; return R;
     });
@@ -2468,7 +2941,8 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
       this._kick(true);
     }).catch((err) => {
       if (tok !== this.tok) return;
-      ld.style.opacity = '1'; ld.innerHTML = `<span style="max-width:240px;text-align:center;line-height:1.4">Animacja 3D jest niedostępna na tym urządzeniu.<br><small style="font-weight:500;opacity:.8">Opis techniki znajdziesz poniżej.</small></span>`;
+      ld.style.opacity = '1'; ld.innerHTML = `<span style="max-width:240px;text-align:center;line-height:1.4">Nie udało się wczytać animacji.<br><small style="font-weight:500;opacity:.8">Sprawdź internet i stuknij tutaj, aby spróbować ponownie.<br>${String((err && err.message) || err).slice(0, 120).replace(/[<&]/g, ' ')}</small></span>`;
+      ld.style.pointerEvents = 'auto'; ld.onclick = () => { ld.onclick = null; ld.style.pointerEvents = ''; this.failed = false; this.ex = null; this.set(ex); };
       this.failed = true; if (window.console) console.warn('E3', err && err.message);
     });
   };
