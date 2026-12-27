@@ -246,7 +246,7 @@ const XS = window.XS || {};
 const TONES = { back: '#4D7CFF', chest: '#FF5D52', shoulder: '#FFB020', arms: '#B07CFF', abs: '#21D3A4', legs: '#FF6FAE' };
 let can3d = false;
 try { can3d = !!(window.E3 && E3.ok()); } catch (e) { can3d = false; }
-if (window.E3) E3.BODY_URL = 'body.bin?v=' + P.h3;
+if (window.E3) E3.BODY_Q = '?v=' + P.h3;
 
 const exCache = {};
 function ex3d(id) {

@@ -1477,13 +1477,13 @@ vec3 lit(vec3 W, vec3 N, vec3 alb, float rough, float metal, float wrap, float s
 }`;
   const VS_BODY = `#version 300 es
 precision highp float;
-layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec4 aJ; layout(location=3) in vec4 aW; layout(location=4) in vec4 aM; layout(location=5) in float aG; layout(location=6) in float aCv;
+layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec4 aJ; layout(location=3) in vec4 aW; layout(location=4) in vec4 aM; layout(location=5) in float aG; layout(location=6) in float aPt; layout(location=7) in vec2 aUV;
 uniform mat4 uB[21]; uniform mat4 uVP; uniform vec2 uHand; uniform vec3 uA[48]; uniform vec4 uSJ[6]; uniform vec4 uSN[6]; uniform vec4 uQ[21]; uniform vec4 uD[21]; uniform float uDQ;
-out vec3 vW; out vec3 vN; out vec3 vAct; out vec3 vR; out float vE; out float vG; out vec2 vDbg; out float vCv; out vec3 vRN;
+out vec3 vW; out vec3 vN; out vec3 vAct; out vec3 vR; out float vE; out float vG; out vec2 vDbg; out vec3 vRN; out vec2 vUV; out vec3 vC0; out vec3 vC1; out vec3 vC2; flat out float vPt;
 float bw(float b) { return (abs(aJ.x - b) < 0.5 ? aW.x : 0.0) + (abs(aJ.y - b) < 0.5 ? aW.y : 0.0) + (abs(aJ.z - b) < 0.5 ? aW.z : 0.0) + (abs(aJ.w - b) < 0.5 ? aW.w : 0.0); }
 // miękki kontakt w zgięciach (jak E3.SK.softFix)
-void soft(int i, float wa, float wb, inout vec3 p, inout vec3 n) {
-  float k = uSJ[i].w; if (k <= 0.0 || wa + wb < 0.75) return;
+void soft(int i, float wa, float wb, float side0, inout vec3 p, inout vec3 n) { // side0: strona zgięcia w pozycji spoczynkowej (po stronie wyprostu bez spłaszczania)
+  float k = uSJ[i].w * smoothstep(-2.0, 1.5, side0); if (k <= 0.0 || wa + wb < 0.75) return;
   bool prox = wa >= wb; float side = uSN[i].w; if (prox && side != 0.0 && aP.x * side < -1.5) return;
   vec3 m = uSN[i].xyz; float d = dot(p - uSJ[i].xyz, m);
   float c = prox ? max(0.0, 0.15 - d) : min(0.0, -0.15 - d);
@@ -1491,7 +1491,7 @@ void soft(int i, float wa, float wb, inout vec3 p, inout vec3 n) {
 }
 void main() {
   mat4 m = uB[int(aJ.x + 0.5)] * aW.x + uB[int(aJ.y + 0.5)] * aW.y + uB[int(aJ.z + 0.5)] * aW.z + uB[int(aJ.w + 0.5)] * aW.w;
-  vG = aG; vCv = aCv; vRN = aN;
+  vG = aG; vPt = aPt; vUV = aUV; vRN = aN; vC0 = m[0].xyz; vC1 = m[1].xyz; vC2 = m[2].xyz;
   vec4 w = m * vec4(aP, 1.0);
   vec3 p = w.xyz, nn = mat3(m) * aN;
   { // mieszanie kwaternionów dualnych: bez "zapadania się" bioder i barków przy dużych zgięciach
@@ -1502,14 +1502,17 @@ void main() {
     float len = length(q); q /= len; d /= len;
     vec3 dp = aP + 2.0 * cross(q.xyz, cross(q.xyz, aP) + q.w * aP) + 2.0 * (q.w * d.xyz - d.w * q.xyz + cross(q.xyz, d.xyz));
     vec3 dn = aN + 2.0 * cross(q.xyz, cross(q.xyz, aN) + q.w * aN);
-    p = mix(p, dp, uDQ); nn = normalize(mix(nn, dn, uDQ));
+    int sj = aP.x > 0.0 ? 6 : 10; // bark: przy opuszczonej ręce zwykłe wagi (bez "wieszaka"), przy uniesionej kwaterniony (bez zwężenia)
+    float el = dot(normalize(mat3(uB[sj]) * vec3(aP.x > 0.0 ? 0.66 : -0.66, -0.75, 0.0)), normalize(mat3(uB[2]) * vec3(0.0, 1.0, 0.0)));
+    float dq = uDQ * (1.0 - 0.75 * (1.0 - smoothstep(-0.7, -0.1, el)) * smoothstep(0.1, 0.8, bw(5.0) + bw(6.0) + bw(9.0) + bw(10.0)) * (1.0 - bw(7.0) - bw(11.0)));
+    p = mix(p, dp, dq); nn = normalize(mix(nn, dn, dq));
   }
   float trunk = bw(0.0) + bw(1.0) + bw(2.0);
-  soft(0, trunk, bw(13.0), p, nn); soft(1, trunk, bw(16.0), p, nn);
-  soft(2, bw(13.0), bw(14.0), p, nn); soft(3, bw(16.0), bw(17.0), p, nn);
-  soft(4, bw(6.0), bw(7.0), p, nn); soft(5, bw(10.0), bw(11.0), p, nn);
+  soft(0, trunk, bw(13.0), aP.z + 0.5, p, nn); soft(1, trunk, bw(16.0), aP.z + 0.5, p, nn);
+  soft(2, bw(13.0), bw(14.0), 3.4 - aP.z, p, nn); soft(3, bw(16.0), bw(17.0), 3.4 - aP.z, p, nn);
+  soft(4, bw(6.0), bw(7.0), aP.z - 2.3, p, nn); soft(5, bw(10.0), bw(11.0), aP.z - 2.3, p, nn);
   w = vec4(p, 1.0);
-  vW = p; vN = nn; vR = aP; { float sh = smoothstep(56.0, 58.0, aP.y) * (1.0 - smoothstep(97.0, 98.0, aP.y)) * step(abs(aP.x), 24.0); p += nn * sh * mix(1.0, 0.35, smoothstep(80.0, 95.0, aP.y)); w = vec4(p, 1.0); vW = p; }
+  vW = p; vN = nn; vR = aP;
   int i0 = int(aM.x + 0.5), i1 = int(aM.z + 0.5);
   vAct = uA[i0] * aM.y + uA[i1] * aM.w;
   vE = aM.y; vDbg = vec2(aM.x, aM.y);
@@ -1518,7 +1521,8 @@ void main() {
 }`;
   const FS_BODY = `#version 300 es
 ${COMMON}
-in vec3 vW; in vec3 vN; in vec3 vAct; in vec3 vR; in float vE; in float vG; in vec2 vDbg; in float vCv; in vec3 vRN;
+in vec3 vW; in vec3 vN; in vec3 vAct; in vec3 vR; in float vE; in float vG; in vec2 vDbg; in vec3 vRN; in vec2 vUV; in vec3 vC0; in vec3 vC1; in vec3 vC2; flat in float vPt;
+uniform sampler2D uTC; uniform sampler2D uTN; uniform sampler2D uTO;
 uniform float uDebug;
 uniform vec3 uSkin; uniform vec3 uCp; uniform vec3 uCs; uniform vec3 uCt; uniform float uTime; uniform float uPulse; uniform float uHi;
 out vec4 o;
@@ -1528,72 +1532,23 @@ float ns(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
 float el(vec2 p, vec2 c, vec2 r) { return length((p - c) / r); }
 vec3 bump(vec3 N, float hh, float k) { vec3 dx = dFdx(vW), dy = dFdy(vW); vec3 r1 = cross(dy, N), r2 = cross(N, dx); float det = dot(dx, r1); vec3 g = sign(det) * (dFdx(hh) * r1 + dFdy(hh) * r2); return normalize(abs(det) * N - k * g + 1e-9 * N); }
 void main() {
-  vec3 N = normalize(vN); if (!gl_FrontFacing) N = -N;
-  float ax = abs(vR.x); vec3 r0 = vR;
-  float px = length(fwidth(vR)); float det = 1.0 - smoothstep(0.35, 1.2, px); // drobne szczegóły gasną z odległością
-  // --- skóra
-  float n1 = ns(vR * 0.35), n2 = ns(vR * 1.7);
-  vec3 a = uSkin * (0.93 + 0.14 * n1) * (0.97 + 0.06 * n2 * det);
-  a = mix(a, a * vec3(1.05, 0.86, 0.8), 0.35 * smoothstep(0.45, 0.8, ns(vR * 0.12 + 4.0)));
-  float rough = 0.7, wrap = 0.34, cl = 0.0, skin = 1.0, mth = 0.0, hemK = 0.0;
-  float cav = (vCv - 0.5) * 2.0; // + zagłębienie, - wypukłość
-  cav *= 1.0 - 0.7 * smoothstep(38.0, 43.0, r0.y) * (1.0 - smoothstep(54.0, 58.0, r0.y)); // rzepka bez ciemnych plam
-  a *= mix(vec3(1.0), vec3(0.74, 0.56, 0.5), clamp(cav * 1.6, 0.0, 0.75));
-  a *= 1.0 + clamp(-cav, 0.0, 0.4) * 0.12;
-  bool head = r0.y > 148.0 && ax < 12.0;
-  if (head) {
-    vec2 f = vec2(ax, r0.y); float fr = smoothstep(8.0, 11.0, r0.z);
-    float lip = (1.0 - smoothstep(0.8, 1.05, el(f, vec2(0.0, 156.4), vec2(2.5, 0.95)))) * step(14.0, r0.z);
-    a = mix(a, uSkin * vec3(0.78, 0.5, 0.47), lip * 0.75);
-    float ml = (1.0 - smoothstep(0.05, 0.17, abs(r0.y - 156.12 + 0.03 * ax * ax))) * (1.0 - smoothstep(2.3, 2.7, ax)) * step(13.0, r0.z);
-    float mi = smoothstep(0.25, 0.5, 16.15 - 0.11 * ax * ax - r0.z) * step(ax, 2.5) * step(155.2, r0.y) * step(r0.y, 157.0) * step(4.0, r0.z);
-    mth = max(ml, mi); rough = mix(rough, 1.0, mth);
-    float beard = smoothstep(1.0, 0.72, el(f, vec2(0.0, 153.6), vec2(7.6, 6.2))) * smoothstep(3.0, 6.0, r0.z) * smoothstep(149.8, 151.5, r0.y);
-    a = mix(a, a * vec3(0.72, 0.7, 0.72), beard * 0.5 * (1.0 - lip));
-    vec3 ec0 = vec3(ax, r0.yz) - vec3(3.12, 163.4, 13.6); float eye = 1.0 - smoothstep(1.6, 1.67, length(ec0)); // sama gałka, bez powiek
-    vec2 ep = f - vec2(3.2, 163.36), ic = f - vec2(3.12, 163.38); float ir = length(ic);
+  // kolor, normalna (w pozycji spoczynkowej) i zagłębienia wypieczone w Blenderze (e3d/blender)
+  vec3 N = normalize(vN); vec3 r0 = vR; float ax = abs(r0.x);
+  if (vPt < 2.5) { vec3 d = normalize(texture(uTN, vUV).xyz * 2.0 - 1.0) - normalize(vRN); N = normalize(N + vC0 * d.x + vC1 * d.y + vC2 * d.z); }
+  if (!gl_FrontFacing) N = -N;
+  float px = length(fwidth(vR)); float det = 1.0 - smoothstep(0.35, 1.2, px);
+  vec3 a = pow(texture(uTC, vUV).rgb, vec3(2.2)), orm = texture(uTO, vUV).rgb; float ao0 = vPt > 2.5 ? 1.0 : orm.r;
+  float rough = orm.g, wrap = 0.3, cl = vPt > 3.5 ? 0.0 : smoothstep(0.7, 0.9, orm.b), skin = 1.0 - smoothstep(0.05, 0.4, orm.b);
+  if (vPt > 3.5) { cl = 0.0; skin = 1.0; ao0 = 0.45; rough = 0.62; }
+  float fx = step(1.5, vPt) * step(vPt, 2.5), shorts = step(0.5, vPt) * step(vPt, 1.5);
+  if (r0.y > 160.0 && ax < 8.0) { // gałka oczna: ostra niezależnie od rozdzielczości tekstury
+    float eye = 1.0 - smoothstep(1.6, 1.67, length(vec3(ax, r0.yz) - vec3(3.12, 163.4, 13.6)));
+    vec2 ic = vec2(ax, r0.y) - vec2(3.12, 163.38); float ir = length(ic);
     float iris = 1.0 - smoothstep(0.52, 0.6, ir), pup = 1.0 - smoothstep(0.2, 0.26, ir);
-    vec3 ec = mix(vec3(0.34, 0.31, 0.29), vec3(0.07, 0.038, 0.02) * (1.0 + 1.3 * smoothstep(0.22, 0.5, ir)), iris); ec = mix(ec, vec3(0.004), pup);
+    vec3 ec = mix(vec3(0.36, 0.33, 0.31), vec3(0.07, 0.038, 0.02) * (1.0 + 1.3 * smoothstep(0.22, 0.5, ir)), iris); ec = mix(ec, vec3(0.004), pup);
     ec *= mix(1.0, 0.5, smoothstep(163.45, 163.75, r0.y));
     ec += vec3(0.45) * (1.0 - smoothstep(0.06, 0.1, length(ic - vec2(0.15, 0.15))));
-    float lash = (1.0 - smoothstep(0.92, 1.12, length(ep / vec2(1.75, 0.62)))) * fr * (1.0 - eye);
-    a = mix(a, a * 0.3, lash * smoothstep(163.3, 163.7, r0.y)); a = mix(a, a * 0.8, lash * 0.5); a = mix(a, ec, eye); rough = mix(rough, 0.6, eye);
-    float bl = 165.55 + 0.35 * sin(clamp((ax - 1.3) / 4.2, 0.0, 1.0) * 2.6);
-    float brow = smoothstep(0.62, 0.3, abs(r0.y - bl) * mix(1.0, 1.7, smoothstep(3.0, 5.6, ax))) * smoothstep(1.1, 1.8, ax) * (1.0 - smoothstep(5.0, 5.8, ax)) * fr;
-    a = mix(a, vec3(0.035, 0.022, 0.015), brow * 0.85);
-    vec3 q = (r0 - vec3(0.0, 152.0, 4.0)) / 1.035 + vec3(0.0, 152.0, 4.0); float hz = q.z, hx = abs(q.x);
-    float line = 169.2 - 5.4 * (1.0 - smoothstep(5.0, 9.5, hz)) - 6.0 * (1.0 - smoothstep(-3.8, -0.6, hz));
-    float side = 1.0 - smoothstep(7.0, 10.5, hz), w = mix(1.1, 2.8, side);
-    float grain = 0.6 * ns(r0 * vec3(4.0, 2.0, 4.0)) + 0.4 * ns(r0 * vec3(9.0, 4.0, 9.0));
-    float hr = smoothstep(-0.2 * w, w, q.y - line + (grain - 0.5) * 0.6);
-    hr *= 1.0 - step(8.2, hx) * step(q.y, 165.0) * step(-2.5, hz); // uszy bez włosów
-    float st = 0.6 * ns(vec3(r0.x * 7.0, r0.y * 2.2, r0.z * 4.0)) + 0.4 * ns(r0 * 11.0);
-    a = mix(a, vec3(0.024, 0.015, 0.011) * (0.6 + 0.8 * st), hr * 0.97); rough = mix(rough, 1.0, hr); skin *= 1.0 - max(hr, eye);
-    if (hr > 0.5) N = bump(N, st * det * 0.18, 0.3);
-  }
-  // --- spodenki
-  float edge = 57.6 + 0.25 * sin(r0.z * 0.9);
-  float sho = smoothstep(edge - 0.12, edge + 0.12, r0.y) * (1.0 - smoothstep(97.4, 97.6, r0.y)) * step(ax, 24.0);
-  if (sho > 0.0) {
-    vec3 c0 = vec3(0.021, 0.025, 0.036);
-    float band = smoothstep(93.6, 93.8, r0.y); float hem = 1.0 - smoothstep(edge + 1.5, edge + 1.7, r0.y);
-    c0 = mix(c0, vec3(0.036, 0.042, 0.058), max(band, hem * 0.6));
-    hemK = sho * max(hem, band * 0.7);
-    float side = (1.0 - smoothstep(0.8, 1.0, abs(r0.z - 3.2 + (r0.y - 75.0) * 0.03))) * step(9.0, ax) * (1.0 - band);
-    c0 = mix(c0, vec3(0.33, 0.35, 0.4), side * 0.85);
-    float fold = ns(vec3(r0.x * 0.3, r0.y * 0.1 + r0.x * 0.05, r0.z * 0.3)) * 1.4 + 0.35 * ns(vec3(r0.x * 0.35, r0.y * 0.42, r0.z * 0.35)); a = a;
-    N = mix(N, bump(N, fold, 0.8), 0.8 * (1.0 - band)); a = mix(a, c0, sho); rough = mix(rough, 0.86, sho); cl = sho;
-  }
-  // --- buty i skarpety
-  float fx = step(r0.y, 14.0) * step(ax, 26.0);
-  if (fx > 0.0) {
-    float sock = 1.0 - smoothstep(12.0, 12.2, r0.y);
-    float top = 7.6 + smoothstep(6.0, -3.0, r0.z) * 1.6; float shoe = 1.0 - smoothstep(top - 0.08, top + 0.08, r0.y);
-    a = mix(a, vec3(0.62, 0.63, 0.65) * (0.9 + 0.1 * sin(r0.y * 14.0) * det), sock); rough = mix(rough, 0.9, sock); cl = max(cl, sock);
-    vec3 c1 = vec3(0.055, 0.062, 0.08); float sh0 = mix(2.35, 0.75, smoothstep(14.0, 20.0, r0.z)); float sole = 1.0 - smoothstep(sh0 - 0.07, sh0 + 0.08, r0.y);
-    float lace = step(7.0, r0.z) * step(r0.z, 13.5) * step(2.6, r0.y) * step(ax, 25.0) * smoothstep(0.55, 0.75, sin(r0.z * 4.6)) * (1.0 - smoothstep(2.2, 2.7, abs(ax - 20.4))) * smoothstep(0.35, 0.6, vRN.y);
-    c1 = mix(c1, vec3(0.6), lace); c1 = mix(c1, vec3(0.68, 0.69, 0.7), sole);
-    a = mix(a, c1, shoe); rough = mix(rough, mix(0.66, 0.5, sole), shoe);
+    a = mix(a, ec, eye); rough = mix(rough, 0.6, eye); skin *= 1.0 - eye; N = normalize(mix(N, normalize(vN), eye)); ao0 = mix(ao0, 1.0, eye);
   }
   // --- praca mięśni
   float hi0 = uHi * (1.0 - fx);
@@ -1602,17 +1557,16 @@ void main() {
   float ph = (vR.x * 0.55 + vR.y + vR.z * 0.35) / 3.2 - uTime * 0.45;
   float stripe = smoothstep(0.3, 0.7, abs(fract(ph) * 2.0 - 1.0));
   vec3 cp = uCp * uCp * 0.35 + uCp * 0.65;
-  if (r0.y > 40.0 && r0.y < 57.6) pri *= smoothstep(0.5, 0.95, vAct.x); // przy kolanie bez rozlanej plamy
-  float vis = mix(0.93, 0.72, cl) * (1.0 - 0.85 * hemK); cp *= mix(0.72, 1.0, cl);
+  if (r0.y > 40.0 && r0.y < 61.0) pri *= smoothstep(0.5, 0.95, vAct.x); // przy kolanie bez rozlanej plamy
+  float vis = mix(0.86, 0.66, shorts) * mix(1.0, 0.35, shorts * smoothstep(94.9, 95.2, r0.y)); cp *= mix(0.74, 1.0, cl); float gro = 1.0 - ao0;
   a = mix(a, mix(a, cp * 0.8 * fib, 0.5), sec);
-  a = mix(a, cp * fib * mix(vec3(1.0), vec3(0.55), clamp(cav * 1.6, 0.0, 0.8)), pri * vis);
+  a = mix(a, cp * fib * mix(vec3(1.0), vec3(0.5), clamp(gro * 1.4, 0.0, 0.8)), pri * vis);
   a = mix(a, mix(uCt * 0.3, uCt * 0.9, stripe), st * 0.8);
   if (uDebug > 0.5) { float id = floor(vDbg.x + 0.5); float hh = fract(id * 0.618034); vec3 pc = clamp(abs(fract(hh + vec3(0.0, 2.0/3.0, 1.0/3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0); a = mix(uSkin, pc * pc, step(0.5, id) * vDbg.y); }
   float sh = mix(1.0, shadowAt(vW, N, 1.0), 0.78);
-  float ao = clamp(1.0 - max(cav, 0.0) * 0.9, 0.45, 1.0);
+  float ao = clamp(ao0 * 1.08, 0.25, 1.0); a *= mix(0.82, 1.0, ao);
   { vec3 v = normalize(uEye - vW); float bk = smoothstep(0.2, 0.45, -dot(N, v)); a *= 1.0 - 0.8 * bk; N = normalize(mix(N, v, bk)); } // wnętrze ust itp. nie świeci
-  a *= 1.0 - 0.85 * mth;
-  vec3 c = lit(vW, N, a, rough, 0.0, mix(0.1, wrap, skin * (1.0 - cl)), sh, ao * (1.0 - 0.8 * mth));
+  vec3 c = lit(vW, N, a, rough, 0.0, mix(0.1, wrap, skin * (1.0 - cl)), sh, ao);
   // rozpraszanie światła w skórze: cieplejszy terminator
   float nl = dot(N, uL1); c += a * vec3(0.5, 0.13, 0.07) * (1.0 - cl) * skin * smoothstep(-0.35, 0.05, nl) * (1.0 - smoothstep(0.05, 0.45, nl)) * 0.55;
   c += cp * pri * (0.03 + 0.1 * uPulse);
@@ -1706,7 +1660,10 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
     };
     // ciało
     const b = this.bodyData; this.bodyCount = b.count; this.bodyType = b.idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
-    this.bodyVao = this._vao([[b.pos, 3], [b.nor, 3], [b.bj, 4], [b.bw, 4], [b.mu, 4], [b.gr, 1], [b.cv, 1]], b.idx);
+    this.bodyVao = this._vao([[b.pos, 3], [b.nor, 3], [b.bj, 4], [b.bw, 4], [b.mu, 4], [b.gr, 1], [b.pt, 1], [b.uv, 2]], b.idx);
+    const an = gl.getExtension('EXT_texture_filter_anisotropic');
+    this.bodyTex = b.tex.map((im) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im); gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); if (an) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, 4); return t; });
     // podłoga
     const fq = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]);
     this.floorVao = gl.createVertexArray(); gl.bindVertexArray(this.floorVao);
@@ -1813,6 +1770,8 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
       gl.uniform3fv(u.uSkin, scene.skin || this.skin); gl.uniform3fv(u.uCp, scene.cp); gl.uniform3fv(u.uCs, scene.cs); gl.uniform3fv(u.uCt, scene.ct);
       gl.uniform1f(u.uTime, scene.time || 0); gl.uniform1f(u.uPulse, scene.pulse || 0); gl.uniform1f(u.uHi, scene.hi == null ? 1 : scene.hi); if (u.uDebug) gl.uniform1f(u.uDebug, scene.debug ? 1 : 0);
     }
+    if (u.uTC) [u.uTC, u.uTN, u.uTO].forEach((l, i) => { gl.activeTexture(gl.TEXTURE1 + i); gl.bindTexture(gl.TEXTURE_2D, this.bodyTex[i]); gl.uniform1i(l, 1 + i); });
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindVertexArray(this.bodyVao); gl.drawElements(gl.TRIANGLES, this.bodyCount, this.bodyType, 0);
   };
   Renderer.prototype._drawItems = function (pr, scene, f, depth) {
@@ -1855,23 +1814,27 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
     for (let y = 0; y < h; y++) d.set(s.px.subarray((h - 1 - y) * row, (h - y) * row), y * row);
     ctx2d.putImageData(s.img, 0, 0);
   };
-  // siatka postaci z pliku binarnego (body.bin z e3d/mh/build.js)
+  // postać do wyświetlania: body_hd.bin + 3 tekstury (e3d/blender). body.bin zostaje siatką obliczeniową (wypiek i testy).
   function parseBody(buf) {
-    const h = new Uint32Array(buf, 0, 4); if (h[0] !== 0x45334231) throw new Error('Zły plik modelu');
+    const h = new Uint32Array(buf, 0, 4); if (h[0] !== 0x45334232) throw new Error('Zły plik modelu');
     const nv = h[1], ni = h[2]; let o = 16;
     const take = (T, n, bytes) => { const a = new T(buf, o, n); o += Math.ceil(n * bytes / 4) * 4; return a; };
-    const pos = take(Float32Array, nv * 3, 4), n16 = take(Int16Array, nv * 3, 2), bj8 = take(Uint8Array, nv * 4, 1), bw8 = take(Uint8Array, nv * 4, 1), mu8 = take(Uint8Array, nv * 4, 1), gr8 = take(Uint8Array, nv, 1);
-    const idx = take(Uint16Array, ni, 2);
-    const cv = new Float32Array(nv).fill(0.5); if (buf.byteLength >= o + nv) { const c8 = new Uint8Array(buf, o, nv); for (let i = 0; i < nv; i++) cv[i] = c8[i] / 255; }
-    const nor = new Float32Array(nv * 3), bj = new Float32Array(nv * 4), bw = new Float32Array(nv * 4), mu = new Float32Array(nv * 4), gr = new Float32Array(nv);
+    const pos = new Float32Array(take(Float32Array, nv * 3, 4)), n16 = take(Int16Array, nv * 3, 2), bj8 = take(Uint8Array, nv * 4, 1), bw8 = take(Uint8Array, nv * 4, 1), mu8 = take(Uint8Array, nv * 4, 1), gr8 = take(Uint8Array, nv, 1), pt8 = take(Uint8Array, nv, 1), uv16 = take(Uint16Array, nv * 2, 2);
+    const idx = new Uint16Array(take(Uint16Array, ni, 2));
+    const nor = new Float32Array(nv * 3), bj = new Float32Array(nv * 4), bw = new Float32Array(nv * 4), mu = new Float32Array(nv * 4), uv = new Float32Array(nv * 2);
     for (let i = 0; i < nv * 3; i++) nor[i] = n16[i] / 32767;
     for (let i = 0; i < nv * 4; i++) { bj[i] = bj8[i]; bw[i] = bw8[i] / 255; mu[i] = (i & 1) ? mu8[i] / 255 : mu8[i]; }
+    for (let i = 0; i < nv * 2; i++) uv[i] = uv16[i] / 65535;
     if (E3.SK && E3.SK.toeSplit) E3.SK.toeSplit(pos, bj, bw, nv, 1);
-    for (let i = 0; i < nv; i++) gr[i] = gr8[i];
-    return { pos: new Float32Array(pos), nor, bj, bw, mu, gr, cv, idx: new Uint16Array(idx), count: ni };
+    return { pos, nor, bj, bw, mu, gr: Float32Array.from(gr8), pt: Float32Array.from(pt8), uv, idx, count: ni };
   }
+  function loadTex(url) {
+    return get(url).then((r) => r.blob()).then((b) => new Promise((ok, no) => { const im = new Image(), u = URL.createObjectURL(b); im.onload = () => { URL.revokeObjectURL(u); ok(im); }; im.onerror = () => no(new Error('Brak tekstury postaci')); im.src = u; }));
+  }
+  function get(url) { return fetch(url).then((r) => { if (!r.ok) throw new Error('Brak modelu 3D'); return r; }); }
   E3.parseBody = parseBody;
-  E3.loadBody = function (url) { return fetch(url || 'body.bin').then((r) => { if (!r.ok) throw new Error('Brak modelu 3D'); return r.arrayBuffer(); }).then(parseBody); };
+  E3.loadBody = function () { const u = (f) => (E3.BODY_DIR || '') + f + (E3.BODY_Q || '');
+    return Promise.all([get(u('body_hd.bin')).then((r) => r.arrayBuffer()).then(parseBody), loadTex(u('body_c.webp')), loadTex(u('body_n.webp')), loadTex(u('body_o.webp'))]).then(([b, c, n, o]) => { b.tex = [c, n, o]; return b; }); };
   E3.Renderer = Renderer;
 })();
 
@@ -2295,7 +2258,7 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
   }
   const idbGet = (k) => idb().then((db) => new Promise((res) => { if (!db) return res(null); try { const r = db.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => res(r.result || null); r.onerror = () => res(null); } catch (e) { res(null); } }));
   const idbPut = (k, v) => idb().then((db) => { if (!db) return; try { db.transaction('kv', 'readwrite').objectStore('kv').put(v, k); } catch (e) { } });
-  function buildBody() { return E3.loadBody(E3.BODY_URL || 'body.bin'); }
+  function buildBody() { return E3.loadBody(); }
   E3.ready = function () {
     if (readyP) return readyP;
     readyP = buildBody().then((body) => {
