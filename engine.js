@@ -1112,6 +1112,10 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
     box(g, [0, h - 4, 0], [w, 8, 8]); box(g, [0, 5, 0], [w, 7, 7]); stack(g, [0, 0, 0], 12, 22);
     return g;
   });
+  addM('strut', function (o) { // wsporniki łączące osie dźwigni z ramą maszyny
+    const g = new Geo(); for (const [a, b] of o.s) { tube(g, a, b, 2.6); if (b[1] < 1) box(g, [b[0], 1.5, b[2]], [16, 3, 24], C.frame, 1); }
+    return g;
+  });
   addM('roman', function () { // ławka rzymska 45°
     const g = new Geo(); const q = rx(45); // poduszka równoległa do nóg
     for (const x of [-9, 9]) padAt(g, [x * 1.05, 64.3, 6.6], [15, 7, 24], rx(-45), C.pad);
@@ -1197,8 +1201,9 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
   // sanie hack (rekwizyt podążający za klatką): oparcie + poduszki na barki; oparcie skierowane do +Z
   addM('hacksled', function (o) {
     const g = new Geo(); padAt(g, [0, -18, -10], [40, 70, 8]);
-    for (const s of [-1, 1]) { padAt(g, [s * 14, 18, 2], [12, 8, 20]); cylAB(g, [s * 24, 6, 0], [s * 24, 30, 0], 1.6, C.chrome, 10); }
+    for (const s of [-1, 1]) { padAt(g, [s * 14, 21.5, 2], [12, 8, 20]); }
     box(g, [0, -18, -16], [50, 60, 4], C.frame);
+    for (const s of [-1, 1]) { tube(g, [s * 24, -34, -16], [s * 34, -34, -10], 1.8); tube(g, [s * 34, -34, -10], [s * 34, -34, 20], 1.8); cylAB(g, [s * 34, -34, 20], [s * 34, -8, 20], 1.7, C.rubber, 14, 0.5); } // uchwyty w dłoniach
     return g;
   });
   // ---------- maszyny z siedziskiem: siedzisko w (0, sh, 0), oparcie z tyłu (-Z) ----------

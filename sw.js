@@ -1,6 +1,6 @@
-// Działanie offline: pliki aplikacji w pamięci telefonu. Wersja 6.2 (8ac5d7ed7d)
-const CACHE = 'trening-v6-8ac5d7ed7d';
-const FILES = ["./","./index.html","./app.css?v=8ac5d7ed7d","./data.js?v=8ac5d7ed7d","./xs.js?v=7676aaf177","./engine.js?v=7676aaf177","./body.bin?v=7676aaf177","./app.js?v=8ac5d7ed7d","./manifest.webmanifest","./icon-180.png","./icon-192.png","./icon-512.png"];
+// Działanie offline: pliki aplikacji w pamięci telefonu. Wersja 6.3 (d6a9826690)
+const CACHE = 'trening-v6-d6a9826690';
+const FILES = ["./","./index.html","./app.css?v=d6a9826690","./data.js?v=d6a9826690","./xs.js?v=0a3da9b76d","./engine.js?v=0a3da9b76d","./body.bin?v=0a3da9b76d","./app.js?v=d6a9826690","./manifest.webmanifest","./icon-180.png","./icon-192.png","./icon-512.png"];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('trening-') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {
