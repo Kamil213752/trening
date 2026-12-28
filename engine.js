@@ -884,7 +884,7 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
     for (let i = 0; i < nv; i++) { let h = 0; for (let k = 0; k < 4; k++) { const w = bw[i * 4 + k] / ws; if (!w) continue; const j = Math.round(bj[i * 4 + k]), c = core(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2], j); o[i * 4] += w * c[0]; o[i * 4 + 1] += w * c[1]; o[i * 4 + 2] += w * c[2]; if (j === 8 || j === 12 || j === 15 || j > 17) h += w; } o[i * 4 + 3] = h; }
     return o;
   }
-  const MARG = 0.12, MAXP = 7;
+  const MARG = 0.12, MAXP = 7, CAPMAX = +(typeof process !== 'undefined' && process.env && process.env.CAPMAX || 10.5), PASS = 4; // PASS: przebiegi dla dłoni i butów (dwie części uchwytu naraz)
   // odsunięcie punktu p (z rdzeniem b, dłoń h) od bryły o indeksie i; zwraca przesunięcie w cm (−1 = rdzeń w bryle)
   function pushOne(T, i, p, b, h) {
     const o = i * 16, kd = T[o + 3], d = [p[0] - T[o], p[1] - T[o + 1], p[2] - T[o + 2]], e = [b[0] - p[0], b[1] - p[1], b[2] - p[2]], q = [0, 0, 0], r = [0, 0, 0], H = [T[o + 7], T[o + 11], T[o + 15]];
@@ -931,7 +931,7 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
   function sdc(C, o, x, y, z) { const ax = C[o], ay = C[o + 1], az = C[o + 2], ux = C[o + 4] - ax, uy = C[o + 5] - ay, uz = C[o + 6] - az, t = Math.max(0, Math.min(1, ((x - ax) * ux + (y - ay) * uy + (z - az) * uz) / (ux * ux + uy * uy + uz * uz + 1e-6))); return Math.hypot(x - ax - ux * t, y - ay - uy * t, z - az - uz * t) - C[o + 3] - (C[o + 7] - C[o + 3]) * t; }
   function pushCap(C, i, p, b) { const o = i * 8; if (C[o + 3] <= 0 || sdc(C, o, p[0], p[1], p[2]) >= 0.1) return 0; 
     let lo = 0, hi = 1; for (let k = 0; k < 6; k++) { const m = (lo + hi) / 2; if (sdc(C, o, p[0] + (b[0] - p[0]) * m, p[1] + (b[1] - p[1]) * m, p[2] + (b[2] - p[2]) * m) < 0.1) lo = m; else hi = m; }
-    const d = hi * Math.hypot(b[0] - p[0], b[1] - p[1], b[2] - p[2]); const s = hi * Math.min(1, 4 / Math.max(d, 1e-3)); for (let k = 0; k < 3; k++) p[k] += (b[k] - p[k]) * s; return d; }
+    const d = hi * Math.hypot(b[0] - p[0], b[1] - p[1], b[2] - p[2]); const s = hi * Math.min(1, CAPMAX / Math.max(d, 1e-3)); for (let k = 0; k < 3; k++) p[k] += (b[k] - p[k]) * s; return d; }
   // --- chwyt: pięść układa się na najbliższym uchwycie (oś dłoni = oś uchwytu, środek chwytu na osi); płynnie zanika z odległością
   const sm = (a, b, x) => { x = Math.max(0, Math.min(1, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
   // dla każdej części sprzętu w pobliżu pięści: odległość, przechył, siła dociągnięcia
@@ -966,7 +966,7 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
       P2 = P2 || Object.assign({}, p); P2[L] = { w: W, pole: v, hf: F, hn: N, h: 'fist', rel: 'w' }; }
     return P2;
   }
-  E3.CT = { pickGrip, snapGrip, NC, MASK, CAP, caps, pushCap, NP, part, moved, partsOf, world, prims, core, cores, pushOne, dist, MARG, MAXP };
+  E3.CT = { dist, partsOf, world, CAPMAX, PASS, pickGrip, snapGrip, NC, MASK, CAP, caps, pushCap, NP, part, moved, partsOf, prims, core, cores, pushOne, dist, MARG, MAXP };
 })();
 
 ;
@@ -1274,6 +1274,12 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
     box(g, [0, h - 4, 0], [w, 8, 8]); box(g, [0, 5, 0], [w, 7, 7]); stack(g, [0, 0, 0], 12, 22);
     return g;
   });
+  // uchwyty dla dłoni: o.b = [[środek, oś, punkt mocowania | null], …] (środek i oś liczy bake z ułożenia dłoni)
+  addM('grips', function (o) {
+    const g = new Geo();
+    for (const [c, ax, to] of o.b) { const e = V.add(c, V.mul(ax, 8)), f = V.add(c, V.mul(ax, -8)); cylAB(g, f, e, 1.5, C.rubber, 14, 0.5); if (to) { const n = V.dist(e, to) < V.dist(f, to) ? e : f; tube(g, n, to, 1.4); } }
+    return g;
+  });
   addM('strut', function (o) { // wsporniki łączące osie dźwigni z ramą maszyny
     const g = new Geo(); for (const [a, b] of o.s) { tube(g, a, b, 2.6); if (b[1] < 1) box(g, [b[0], 1.5, b[2]], [16, 3, 24], C.frame, 1); }
     return g;
@@ -1415,7 +1421,6 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
     const g = new Geo();
     padAt(g, [0, 62.4, 28], [36, 8, 60], rx(-6)); padAt(g, [0, 68.2, -12], [36, 8, 34], rx(18));
     box(g, [0, 3, 0], [56, 6, 120], C.frame, 1.2); box(g, [0, 34, 20], [8, 60, 8]); box(g, [0, 34, -24], [8, 60, 8]);
-    for (const s of [-1, 1]) cylAB(g, [s * 10, 70, 62], [s * 22, 72, 58], 1.5, C.rubber, 10);
     box(g, [26, 68, -40], [8, 12, 12]); tube(g, [26, 6, -40], [26, 62, -40], 3); for (const x of [-24, 24]) { foot(g, x, -55); foot(g, x, 55); }
     box(g, [-46, 110, 10], [30, 220, 16], C.frame, 1.4); stack(g, [-46, 0, -4], 12, 20);
     return g;
@@ -2164,8 +2169,8 @@ void main() {
   { vec3 core = (m * vec4(aB.xyz, 1.0)).xyz; 
     int dj = int((aW.x >= aW.y && aW.x >= aW.z ? aJ.x : aW.y >= aW.z ? aJ.y : aJ.z) + 0.5);
     for (int i = 0; i < 10; i++) { if (uCa[i * 2].w <= 0.0 || (uCm[i] & (1 << dj)) == 0 || sdc(i, p) >= 0.1) continue; // ciało o ciało
-      float lo = 0.0, hi = 1.0; for (int k = 0; k < 6; k++) { float m = 0.5 * (lo + hi); if (sdc(i, mix(p, core, m)) < 0.1) lo = m; else hi = m; } p = mix(p, core, hi * min(1.0, 4.0 / max(hi * length(core - p), 1e-3))); }
-    if (p.y < uFy) p.y = uFy + 0.05; for (int i = 0; i < uPn; i++) p = pushOut(i, p, core, aB.w); }
+      float lo = 0.0, hi = 1.0; for (int k = 0; k < 6; k++) { float m = 0.5 * (lo + hi); if (sdc(i, mix(p, core, m)) < 0.1) lo = m; else hi = m; } p = mix(p, core, hi * min(1.0, 10.5 / max(hi * length(core - p), 1e-3))); }
+    if (p.y < uFy) p.y = uFy + 0.05; for (int s = 0; s < (aB.w > 0.5 ? 4 : 1); s++) { vec3 o = p; for (int i = 0; i < uPn; i++) p = pushOut(i, p, core, aB.w); if (dot(p - o, p - o) < 0.0025) break; } }
   w = vec4(p, 1.0);
   vW = p; vN = nn; vR = aP;
   int i0 = int(aM.x + 0.5), i1 = int(aM.z + 0.5);
@@ -2881,7 +2886,7 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
           items.push({ mesh: R.unitCyl, m: segM(prev, q, o.w || 0.5), tint: o.col || [0.85, 0.3, 0.22, 0.33] }); prev = q; (out.bpts || (out.bpts = [])).push(q); }
       }
       if (p.lever) { // dźwignia maszyny: od osi do uchwytu
-        const a = p.lever[0], b = pt(p.lever[1]);
+        const a = typeof p.lever[0][0] !== 'number' ? pt(p.lever[0]) : p.lever[0], b = pt(p.lever[1]);
         items.push({ mesh: R.unitCyl, m: segM(a, b, p.r || 2.2), tint: [0.2, 0.21, 0.24, 1] });
         items.push({ mesh: R.unitSph, m: M.qts(Q.id(), a, (p.r || 2.2) * 1.6), tint: [0.5, 0.52, 0.56, 1] });
       }
