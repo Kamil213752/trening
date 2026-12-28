@@ -583,9 +583,9 @@ function avViewer(box, o) {
 }
 // ---------- kreator postaci ----------
 const AVT = { sil: 'Sylwetka', hair: 'Włosy', skin: 'Skóra i oczy', face: 'Twarz', wear: 'Strój' };
-const HAIRN = { short: 'Krótkie', buzz: 'Bardzo krótkie', crop: 'Dłuższa góra', bald: 'Bez włosów', bob: 'Do brody', long: 'Długie', pony: 'Kucyk', bun: 'Kok' };
+const HAIRN = { short: 'Krótkie', crop: 'Zaczesane do tyłu', quiff: 'Postawione', side: 'Długa grzywka', buzz: 'Na jeża', bald: 'Bez włosów', pony: 'Kucyk', bun: 'Kok', bob: 'Bob z grzywką', bob2: 'Do ramion', braid: 'Warkocz', long: 'Długie' };
 const FACEN = { f_wide: 'Szerokość twarzy', f_jaw: 'Szczęka', f_chinw: 'Szerokość brody', f_chinh: 'Długość brody', f_cheek: 'Kości policzkowe', f_lips: 'Usta', f_mouthw: 'Szerokość ust', f_nosew: 'Szerokość nosa', f_nosel: 'Długość nosa' };
-const avDef = () => ({ on: 1, skin: 1, hair: 1, style: S.prof.sex === 'f' ? 'pony' : 'short', beard: 0, eyes: 0, cloth: 0, cup: 0, shoulder: 0, face: {} });
+const avDef = () => ({ on: 1, skin: 1, hair: 1, style: S.prof.sex === 'f' ? 'bob2' : 'short', beard: 0, eyes: 0, cloth: 0, cup: 0, shoulder: 0, face: {} });
 function avInfo(sol, d) { // co wyszło z danych i czy postać się z nimi zgadza
   const bmi = d.w / (d.h / 100) ** 2, ms = Object.keys(MF).filter((k) => d[k]), off = ms.filter((k) => Math.abs(sol.meas[k] - d[k]) > 1.5);
   return `<div class="avst"><span><b class="num">${fmt(d.w, 1)}</b>kg</span><span><b class="num">${fmt(d.h, 0)}</b>cm</span><span><b class="num">${isYouth() ? fmt(bmi, 1) : '~' + fmt(sol.bf, 0) + '%'}</b>${isYouth() ? 'BMI' : 'tłuszczu'}</span><span><b class="num">${fmt(d.waist || sol.meas.waist, 0)}</b>${d.waist ? 'cm w pasie' : 'cm pas (szac.)'}</span></div>` +
@@ -599,7 +599,7 @@ function avCreator(host, ent, o) { // host: miejsce w arkuszu albo kroku wywiadu
   const sl = (k, n, lo, hi, v, face) => `<label class="sld"><span>${n}</span><input type="range" min="${lo}" max="${hi}" step="0.05" value="${v}" data-avs="${k}"${face ? ' data-face="1"' : ''}></label>`;
   const panel = () => { const f = S.prof.sex === 'f'; let h = '';
     if (tab === 'sil') { const nm = !lastM('waist') || !lastM('neck'); h = (nm && !lastM('bf') ? `<label class="ol">Jak wyglądasz przy tej wadze?</label>` + ch('build', { slim: 'Szczupło', avg: 'Przeciętnie', ath: 'Muskularnie', soft: 'Pełniej' }, 'avg') : '') + sl('shoulder', 'Szerokość barków', -1, 1, A.shoulder || 0) + (f && !isYouth() ? sl('cup', 'Biust', -1, 1.5, A.cup || 0) : '') + (o.meas === false ? '' : `<button type="button" class="btn sec2 sm2" data-act="meas" style="margin-top:12px;width:100%">${icon('plus')}Wpisz obwody i wagę</button>`); }
-    if (tab === 'hair') h = `<label class="ol">Fryzura</label>` + ch('style', HAIRN, f ? 'pony' : 'short') + `<label class="ol">Kolor</label>` + sw('hair', E3.AV.HAIR) + (f ? '' : `<label class="ol">Zarost</label>` + ch('beard', { 0: 'Brak', 0.35: 'Kilkudniowy', 0.7: 'Krótka broda', 1: 'Pełna broda' }, 0));
+    if (tab === 'hair') h = `<label class="ol">Fryzura</label>` + ch('style', HAIRN, f ? 'bob2' : 'short') + `<label class="ol">Kolor</label>` + sw('hair', E3.AV.HAIR) + (f ? '' : `<label class="ol">Zarost</label>` + ch('beard', { 0: 'Brak', 0.35: 'Kilkudniowy', 0.7: 'Krótka broda', 1: 'Pełna broda' }, 0));
     if (tab === 'skin') h = `<label class="ol">Karnacja</label>` + sw('skin', E3.AV.SKIN) + `<label class="ol">Oczy</label>` + sw('eyes', E3.AV.EYES);
     if (tab === 'face') h = Object.entries(FACEN).map(([k, n]) => sl(k, n, -1, 1, A.face[k] || 0, 1)).join('') + `<button type="button" class="btn ghost" data-avz="1">Przywróć twarz domyślną</button>`;
     if (tab === 'wear') h = `<label class="ol">Kolor ${isYouth() ? 'stroju' : 'bielizny'}</label>` + sw('cloth', E3.AV.WEARC) + `<p class="foot">W podglądzie postać jest ${isYouth() ? 'w stroju sportowym' : 'w samej bieliźnie, żeby było widać prawdziwą sylwetkę'}. W animacjach ćwiczeń ma strój sportowy w tym kolorze.</p>`;
@@ -2190,7 +2190,7 @@ function wizClick(e) {
   const b = e.target.closest('button'); if (!b || b.disabled || !WZ) return; const d = b.dataset, D = WZ.D;
   if (d.wn) { if (d.wn === 'x') { closeWizard(); refreshAll(); return; } const L = steps(), k = L[WZ.i]; if (d.wn === '1') { const er = wizCheck(k); if (er) { toast(er, 'warn'); return; } if (document.activeElement) document.activeElement.blur(); if (k === 'sum') { wizDone(); return; } WZ.i++; } else WZ.i = Math.max(WZ.redo ? 1 : 0, WZ.i - 1); haptic(); wizKeep(); wizDraw(); return; }
   if (d.ws === 'code') { codeSheet(); return; } if (d.ws === 'reseed') { D.seed = (D.seed || 1) + 1; wizKeep(); wizDraw(); toast('Nowy dobór ćwiczeń'); return; }
-  if (d.wsex) { S.prof.sex = d.wsex; if (S.prof.av) S.prof.av.style = d.wsex === 'f' ? 'pony' : 'short'; }
+  if (d.wsex) { S.prof.sex = d.wsex; if (S.prof.av) S.prof.av.style = d.wsex === 'f' ? 'bob2' : 'short'; }
   else if (d.w1) { D[d.w1] = /^(min|swim|press|quiet)$/.test(d.w1) ? num(d.v) : d.v; if (d.w1 === 'place' && d.v === 'both') D.homeDays = D.homeDays.filter((x) => D.days.includes(x)); }
   else if (d.wm) { const v = /ays$/.test(d.wm) ? num(d.v) : d.v, A = D[d.wm], i = A.indexOf(v); if (i >= 0) A.splice(i, 1); else { A.push(v); if (d.wm === 'prio' && A.length > 2) A.shift(); } if (d.wm === 'prio') D.less = D.less.filter((x) => !D.prio.includes(x)); if (d.wm === 'days') D.homeDays = D.homeDays.filter((x) => D.days.includes(x)); }
   else if (d.wc) { if (d.wc === 'flags') { const i = D.flags.indexOf(d.v); if (i >= 0) D.flags.splice(i, 1); else D.flags.push(d.v); D.none = 0; if (!D.flags.length) D.doc = 0; } else { D[d.wc] = D[d.wc] ? 0 : 1; if (d.wc === 'none') { D.flags = []; D.doc = 0; } } }
@@ -2422,7 +2422,7 @@ async function onAct(b, e) {
     case 'meas': measSheet(); break;
     case 'avatar': avatarSheet(); break;
     case 'avtime': avTimeSheet(); break;
-    case 'psex': S.prof.sex = d.v; if (S.prof.av && /^(short|pony)$/.test(S.prof.av.style)) S.prof.av.style = d.v === 'f' ? 'pony' : 'short'; save(); haptic(); avRefresh(); { const y = window.scrollY; RENDER.prof(); window.scrollTo(0, y); } break;
+    case 'psex': S.prof.sex = d.v; if (S.prof.av && /^(short|pony|bob2)$/.test(S.prof.av.style)) S.prof.av.style = d.v === 'f' ? 'bob2' : 'short'; save(); haptic(); avRefresh(); { const y = window.scrollY; RENDER.prof(); window.scrollTo(0, y); } break;
     case 'avon': S.prof.av.on = S.prof.av.on ? 0 : 1; save(); haptic(); avPrev = ' '; avRefresh(); RENDER.prof(); toast(S.prof.av.on ? 'Ćwiczenia pokazuje Twój awatar' : 'Ćwiczenia pokazuje postać standardowa'); break;
     case 'kit': kitSheet(); break;
     case 'planwhy': openSheet(whyHtml(S.plan) + `<p class="foot">Plan ułożony ${dshort(S.plan.made)}. Algorytm korzysta z publicznych wytycznych treningowych. Nie zatwierdzał go fizjoterapeuta.</p>`, { full: true, title: 'Dlaczego taki plan' }); break;
