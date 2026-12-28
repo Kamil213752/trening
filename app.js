@@ -720,6 +720,7 @@ function refreshAll() { if (RENDER[curTab]) RENDER[curTab](); }
 
 // ===== karta Dziś =====
 function logSummary(L) {
+  if (L.q && !setsDone(L)) return 'bez zapisu serii';
   const sets = setsDone(L), vol = volOf(L), min = durMin(L);
   return [min ? min + ' min' : '', sets + ' ' + pl(sets, 'seria', 'serie', 'serii'), vol ? fmt(vol, 0) + ' kg' : ''].filter(Boolean).join(' · ');
 }
@@ -737,10 +738,12 @@ function heroHtml(ds, sid) {
     if (done) {
       h += `<div class="meta" style="color:var(--ok);font-weight:650"><span>${icon('check')}Ukończony · ${esc(logSummary(L))}</span></div>`;
       h += `<button type="button" class="btn sec2" data-act="logview" data-k="${logKey(sid, ds)}" style="margin-top:14px">Podsumowanie treningu</button>`;
+      if (L.q) h += `<button type="button" class="btn ghost" data-act="unmark" data-sid="${sid}" data-ds="${ds}">Cofnij zaliczenie</button>`;
     } else {
       if (prog) { const pd = setsDone(L), pt = Math.max(pd, plannedSets(sid, ds)); h += `<div class="prog"><i style="width:${Math.round(pd / pt * 100)}%"></i></div>`; }
       h += `<button type="button" class="btn pri" data-act="start" data-sid="${sid}" data-ds="${ds}">${icon('play')}${prog ? 'Kontynuuj trening' : 'Rozpocznij trening'}</button>`;
       h += `<button type="button" class="btn ghost" data-act="preview" data-sid="${sid}" data-ds="${ds}">Zobacz plan treningu</button>`;
+      if (ds <= TODAY) h += markBtn(sid, ds);
       if (sid !== 'mob') h += avoidLine(ds) + `<div class="twob"><button type="button" class="btn sec2 sm2" data-act="avoid" data-ds="${ds}">${icon('body')}Omiń mięśnie</button><button type="button" class="btn sec2 sm2" data-act="rest" data-ds="${ds}">${icon('moon')}Dzień wolny</button></div>`;
     }
     return h + '</div>';
@@ -903,7 +906,7 @@ RENDER.plan = function () {
 function daySheet(ds) {
   const s = sesOn(ds), d = parseD(ds), st = dayStatus(ds);
   let h = `<div class="inrow" style="margin-bottom:12px"><div class="badge" style="--c:var(--${TONE[s]})">${LET[s]}</div><div style="flex:1;min-width:0"><b style="display:block;font-size:17px">${esc(TT[s])}</b><small style="color:var(--t2)">${isTrain(s) || s === 'mob' ? esc(P.ses[s].title) : esc(SUB[s] || '')}</small></div>${st[1] ? `<span class="chip">${st[1]}</span>` : ''}</div>`;
-  if (isTrain(s) || s === 'mob') h += `<button type="button" class="btn pri" data-act="preview" data-sid="${s}" data-ds="${ds}" style="--c:var(--${TONE[s]})">Otwórz trening</button>`;
+  if (isTrain(s) || s === 'mob') h += `<button type="button" class="btn pri" data-act="preview" data-sid="${s}" data-ds="${ds}" style="--c:var(--${TONE[s]})">Otwórz trening</button>` + (ds > TODAY ? '' : st[0] !== 'ok' || !(S.logs[logKey(s, ds)] || {}).fin ? markBtn(s, ds) : S.logs[logKey(s, ds)].q ? `<button type="button" class="btn sec2" data-act="unmark" data-sid="${s}" data-ds="${ds}" style="margin-top:8px">Cofnij zaliczenie</button>` : '');
   else if (s === 'pool') h += `<button type="button" class="btn sec2" data-act="pool" data-ds="${ds}">${S.logs[logKey('pool', ds)] && S.logs[logKey('pool', ds)].fin ? 'Cofnij: basen zaliczony' : 'Oznacz basen jako zrobiony'}</button>`;
   if (ds >= TODAY && st[0] !== 'ok') h += (isTrain(s) ? avoidLine(ds) : '') + `<div class="twob">${isTrain(s) ? `<button type="button" class="btn sec2 sm2" data-act="avoid" data-ds="${ds}">${icon('body')}Omiń mięśnie</button>` : ''}<button type="button" class="btn sec2 sm2" data-act="rest" data-ds="${ds}">${icon('moon')}Dzień wolny</button></div>`;
   h += `<h3 class="sec" style="font-size:16px;margin-top:20px">Zamień z innym dniem</h3><div class="list">` + weekDates(monOf(d)).filter((x) => x !== ds).map((x) => {
@@ -965,12 +968,24 @@ function previewBody(sid, ds) {
   if (sid !== 'mob') h += avoidLine(ds) + `<button type="button" class="btn sec2 sm2" data-act="avoid" data-ds="${ds}" style="margin:8px 0 4px">${icon('body')}Omiń zmęczone mięśnie</button>`;
   return h + blocksHtml(sid, ds) + `<p class="foot">Stuknij ćwiczenie, żeby zobaczyć technikę, mięśnie i film. Przycisk ${'⇄'} otwiera zamienniki.</p>`;
 }
+// zaliczenie całego treningu jednym stuknięciem (bez wpisywania serii)
+const markBtn = (sid, ds) => `<button type="button" class="btn sec2" data-act="markdone" data-sid="${sid}" data-ds="${ds}" style="margin-top:8px">${icon('check')}Zalicz cały trening</button>`;
+function markDone(sid, ds) {
+  const L = getLog(sid, true, ds); L.fin = Date.now(); L.q = 1; if (L.st && ds !== TODAY) L.fin = lastActivity(L, L.st);
+  if (RUN && RUN.sid === sid && RUN.ds === ds) endRun();
+  save(); haptic(); closeAll(); refreshAll(); toast(TT[sid] + ' zaliczony');
+}
+function unmark(sid, ds) {
+  const k = logKey(sid, ds), L = S.logs[k]; if (!L) return;
+  if (setsDone(L)) { L.fin = 0; delete L.q; } else delete S.logs[k];
+  save(); haptic(); closeAll(); refreshAll(); toast('Cofnięto zaliczenie');
+}
 let prevSheet = null;
 function openPreview(sid, ds) {
   ds = ds || TODAY;
   const canStart = isTrain(sid) || sid === 'mob';
   const L = S.logs[logKey(sid, ds)];
-  let foot = canStart ? (L && L.fin ? `<button type="button" class="btn sec2" data-act="logview" data-k="${logKey(sid, ds)}">Podsumowanie treningu</button>` : `<button type="button" class="btn pri" data-act="start" data-sid="${sid}" data-ds="${ds}" style="--c:var(--${TONE[sid]})">${icon('play')}${L && setsDone(L) ? 'Kontynuuj trening' : 'Rozpocznij trening'}</button>`) : '';
+  let foot = canStart ? (L && L.fin ? `<button type="button" class="btn sec2" data-act="logview" data-k="${logKey(sid, ds)}">Podsumowanie treningu</button>` : `<button type="button" class="btn pri" data-act="start" data-sid="${sid}" data-ds="${ds}" style="--c:var(--${TONE[sid]})">${icon('play')}${L && setsDone(L) ? 'Kontynuuj trening' : 'Rozpocznij trening'}</button>` + (ds <= TODAY ? markBtn(sid, ds) : '')) : '';
   if (sid === 'ext' && !(L && (L.fin || setsDone(L))) && sesOn(ds) !== 'ext') foot += `<button type="button" class="btn ghost" data-act="extday">Dodaj do planu na wybrany dzień</button>`;
   const sh = openSheet(previewBody(sid, ds), { full: true, title: TT[sid] + (ds !== TODAY ? ' · ' + dshort(ds) : ''), tone: TONE[sid], foot, onClose: () => { prevSheet = null; } });
   prevSheet = { sh, sid, ds };
@@ -1465,10 +1480,12 @@ function showSummary(k, fresh) {
   const prs = [];
   Object.keys(L.ex).forEach((id) => L.ex[id].forEach((x) => { if (x && x.k && x.pr && EX(id)) prs.push([id, x]); }));
   let h = `<div class="fin-h" style="--c:var(--${tone})"><div class="medal">${icon(fresh ? 'trophy' : 'check')}</div><h3>${fresh ? 'Świetna robota!' : esc(TT[L.s])}</h3><p>${esc(TT[L.s])} · ${dlong(L.d)}</p></div>`;
-  h += `<div class="tiles" style="margin-top:16px"><div class="tile"><span>Czas</span><b class="num">${durMin(L)}<small>min</small></b></div><div class="tile"><span>Serie robocze</span><b class="num">${setsDone(L)}</b></div>` +
+  const bare = L.q && !setsDone(L);
+  if (bare) h += `<p class="lead" style="margin-top:14px;text-align:center">Trening zaliczony jednym stuknięciem, bez wpisywania serii. Liczy się w planie i w historii, ale nie zmienia rekordów ani ciężarów.</p>`;
+  else h += `<div class="tiles" style="margin-top:16px"><div class="tile"><span>Czas</span><b class="num">${durMin(L)}<small>min</small></b></div><div class="tile"><span>Serie robocze</span><b class="num">${setsDone(L)}</b></div>` +
     `<div class="tile"><span>Objętość</span><b class="num">${fmt(volOf(L), 0)}<small>kg</small></b></div><div class="tile"><span>Rekordy</span><b class="num">${prs.length}</b></div></div>`;
   if (prs.length) h += `<div class="prl">${prs.map(([id, x]) => `<div>${icon('trophy')}<span style="flex:1">${esc(EX(id).n)}</span><b class="num">${esc(setStr(x, EX(id)))}</b></div>`).join('')}</div>`;
-  h += `<h3 class="sec">Ćwiczenia</h3><div class="hist">` + Object.keys(L.ex).filter((id) => EX(id) && L.ex[id].some((x) => x && x.k)).map((id) => `<div class="h"><span>${esc(EX(id).n)}</span><b>${L.ex[id].filter((x) => x && x.k && !x.u).map((x) => setStr(x, EX(id))).join(', ') || 'rozgrzewka'}</b></div>`).join('') + '</div>';
+  if (!bare) h += `<h3 class="sec">Ćwiczenia</h3><div class="hist">` + Object.keys(L.ex).filter((id) => EX(id) && L.ex[id].some((x) => x && x.k)).map((id) => `<div class="h"><span>${esc(EX(id).n)}</span><b>${L.ex[id].filter((x) => x && x.k && !x.u).map((x) => setStr(x, EX(id))).join(', ') || 'rozgrzewka'}</b></div>`).join('') + '</div>';
   if (!fresh) h += `<button type="button" class="btn dang" data-act="dellog" data-k="${esc(k)}" style="margin-top:20px">${icon('trash')}Usuń ten trening z historii</button>`;
   openSheet(h, { title: fresh ? 'Podsumowanie' : 'Trening ' + dshort(L.d), tone, foot: fresh ? `<button type="button" class="btn pri" data-act="close" style="--c:var(--${tone})">Gotowe</button>` : '' });
 }
@@ -1855,6 +1872,8 @@ async function onAct(b, e) {
       save(); haptic(); closeAll(); refreshAll(); if (L.fin) toast('Basen zapisany');
       break;
     }
+    case 'markdone': markDone(d.sid, d.ds); break;
+    case 'unmark': unmark(d.sid, d.ds); break;
     case 'logview': showSummary(d.k, false); break;
     case 'dellog': {
       const ok = await confirmDlg('Usunąć trening?', 'Wszystkie serie z tego dnia znikną z historii i rekordów.', 'Usuń', true);

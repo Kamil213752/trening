@@ -808,6 +808,149 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
 })();
 
 ;
+// ---- contact.js ----
+// E3.CT — styk ciała ze sprzętem i podłogą: bryły sprzętu (klasyfikacja), wybór najbliższych i ugięcie skóry.
+// To samo liczy shader (gl.js, VS_BODY) i test qa/contact.js.
+(function () {
+  'use strict';
+  const { V } = E3, I4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], NP = 16, KIND = { box: 0, cyl: 1, sph: 2 };
+  const mul = (a, b) => { const o = new Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; };
+  function classify(pos) {
+    const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (let k = 0; k < pos.length; k += 3) for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], pos[k + a]); hi[a] = Math.max(hi[a], pos[k + a]); }
+    const h = [0, 1, 2].map((a) => (hi[a] - lo[a]) / 2), c = [0, 1, 2].map((a) => (hi[a] + lo[a]) / 2); let kind = 'box', nr = 0, ax = 1;
+    for (const a of [1, 0, 2]) { // walec / kula / pierścień wokół osi a (przekrój 8-kątny ma promień do 1,09 półszerokości)
+      const b = (a + 1) % 3, d = (a + 2) % 3; if (Math.abs(h[b] - h[d]) > 0.09 * Math.max(h[b], h[d])) continue;
+      const r0 = Math.max(h[b], h[d]); let mr = 0, ms = 0, mn = 1e9; nr = 1e9;
+      for (let k = 0; k < pos.length; k += 3) { const x = pos[k + b] - c[b], y = pos[k + d] - c[d], z = pos[k + a] - c[a], r = Math.hypot(x, y), s = Math.hypot(r, z); mr = Math.max(mr, r); nr = Math.min(nr, r); ms = Math.max(ms, s); mn = Math.min(mn, s); }
+      if (mr > r0 * 1.1) continue;
+      kind = (Math.abs(h[a] - r0) < 0.05 * r0 && mn > ms * 0.95) ? 'sph' : (nr > 0.3 * r0 && h[a] < r0 * 0.5 ? 'torus' : 'cyl'); ax = a; break;
+    }
+    return { kind, c, h, nr, a: ax };
+  }
+  const part = (pos, mtx) => Object.assign(classify(pos), { m: mtx ? Array.from(mtx) : I4 });
+  const moved = (ps, mtx) => { const m = mtx ? Array.from(mtx) : I4; return ps.map((p) => Object.assign({}, p, { m: mul(m, p.m) })); };
+  const UC = [{ kind: 'cyl', c: [0, 0, 0], h: [1, 0.5, 1], m: I4 }], US = [{ kind: 'sph', c: [0, 0, 0], h: [1, 1, 1], m: I4 }];
+  const partsOf = (mesh) => (mesh.unit === 'cyl' ? UC : mesh.unit === 'sph' ? US : mesh.parts || []);
+  function world(p, m) {
+    const M = mul(m, p.m), ax = [], h = [];
+    for (let a = 0; a < 3; a++) { const v = [M[a * 4], M[a * 4 + 1], M[a * 4 + 2]], l = Math.hypot(v[0], v[1], v[2]) || 1e-6; ax.push([v[0] / l, v[1] / l, v[2] / l]); h.push(p.h[a] * l); }
+    const c0 = p.c, c = [0, 1, 2].map((r) => M[r] * c0[0] + M[4 + r] * c0[1] + M[8 + r] * c0[2] + M[12 + r]);
+    if (p.kind === 'cyl' && p.a !== 1 && p.a != null) { const s = p.a, x = ax[1], y = h[1]; ax[1] = ax[s]; h[1] = h[s]; ax[s] = x; h[s] = y; } // oś walca zawsze jako druga
+    return { kind: p.kind, c, ax, h };
+  }
+  // odcinki kości (stawy) z promieniem ciała — tylko do wyboru brył w zasięgu
+  const SEG = [['pelvis', 'spine', 19], ['spine', 'chest', 19], ['chest', 'neck', 21], ['neck', 'head', 13], ['clavL', 'shL', 10], ['clavR', 'shR', 10]];
+  for (const s of ['L', 'R']) SEG.push(['sh' + s, 'el' + s, 8], ['el' + s, 'wr' + s, 7], ['hip' + s, 'kn' + s, 13], ['kn' + s, 'an' + s, 9], ['an' + s, 'toe' + s, 11]);
+  function dist(w, p) { let s = 0; const d = [p[0] - w.c[0], p[1] - w.c[1], p[2] - w.c[2]]; for (let a = 0; a < 3; a++) { const e = Math.abs(d[0] * w.ax[a][0] + d[1] * w.ax[a][1] + d[2] * w.ax[a][2]) - w.h[a]; if (e > 0) s += e * e; } return Math.sqrt(s); }
+  // -> Float32Array: na bryłę 4 x vec4: [środek, rodzaj] [oś0, h0] [oś1, h1] [oś2, h2]
+  function prims(items, sol, out) {
+    const IX = E3.SK.IX, pts = [], L = [];
+    for (const [a, b, r] of SEG) { const A = sol.P[IX[a]], B = sol.P[IX[b]]; for (let k = 0; k <= 4; k++) pts.push([V.lerp(A, B, k / 4), r]); }
+    const hd = E3.SK.at(sol, 'head', [0, 165, 4]); pts.push([hd, 14]); for (const s of ['L', 'R']) if (sol.hand[s]) pts.push([sol.hand[s].c, 11]);
+    for (const it of items) for (const p of partsOf(it.mesh)) {
+      if (it.prop && it.prop.m === 'gloves') continue; // rękawica jest na dłoni
+      if (p.kind === 'torus') continue; const w = world(p, it.m); let m = 1e9; const rb = Math.hypot(w.h[0], w.h[1], w.h[2]);
+      for (const [q, r] of pts) { if (V.dist(q, w.c) > rb + r) continue; m = Math.min(m, dist(w, q) - r); }
+      if (m < 0) L.push([m, w]);
+    }
+    L.sort((a, b) => a[0] - b[0]); const n = Math.min(NP, L.length); out = out || new Float32Array(NP * 16);
+    for (let i = 0; i < n; i++) { const w = L[i][1], o = i * 16; out.set([w.c[0], w.c[1], w.c[2], KIND[w.kind]], o); for (let a = 0; a < 3; a++) out.set([w.ax[a][0], w.ax[a][1], w.ax[a][2], w.h[a]], o + 4 + a * 4); }
+    return { P: out, n, all: L.length };
+  }
+  // punkt „rdzenia" ciała dla wierzchołka (pozycja spoczynkowa): w jego stronę ugina się skóra
+  function core(x, y, z, j) {
+    const R = E3.SK.REST, N = E3.SK.J[j][0], cl = (v, a, b) => Math.max(a, Math.min(b, v));
+    const seg = (a, b, t0, t1) => { const A = R[E3.SK.IX[a]], B = R[E3.SK.IX[b]], u = V.sub(B, A), t = cl(V.dot(V.sub([x, y, z], A), u) / V.dot(u, u), t0, t1); return V.add(A, V.mul(u, t)); };
+    const s = N.slice(-1);
+    if (/^(pelvis|spine|chest)$/.test(N)) return [cl(x, -10, 10), cl(y, 90, 143), y > 118 ? 2.6 : 2.2];
+    if (/^clav/.test(N)) return [cl(x, -17, 17), cl(y, 134, 141), 1.5];
+    if (N === 'neck') return [0, y, 2.5]; if (N === 'head') return [0, cl(y, 157, 168), cl(z, 2, 7)];
+    if (/^sh/.test(N)) return seg('sh' + s, 'el' + s, 0, 1); if (/^el/.test(N)) return seg('el' + s, 'wr' + s, 0, 1); if (/^wr/.test(N)) return seg('el' + s, 'wr' + s, 0, 1.6);
+    if (/^hip/.test(N)) return seg('hip' + s, 'kn' + s, 0, 1); if (/^kn/.test(N)) return seg('kn' + s, 'an' + s, 0, 1);
+    return [cl(x, -21, 21) === x ? cl(Math.abs(x), 18.6, 21) * Math.sign(x) : 21 * Math.sign(x), 4.6, cl(z, 0, 19)];
+  }
+  function cores(pos, bj, bw, nv, ws) {
+    const o = new Float32Array(nv * 4); // xyz + udział dłoni i stóp
+    for (let i = 0; i < nv; i++) { let h = 0; for (let k = 0; k < 4; k++) { const w = bw[i * 4 + k] / ws; if (!w) continue; const j = Math.round(bj[i * 4 + k]), c = core(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2], j); o[i * 4] += w * c[0]; o[i * 4 + 1] += w * c[1]; o[i * 4 + 2] += w * c[2]; if (j === 8 || j === 12 || j === 15 || j > 17) h += w; } o[i * 4 + 3] = h; }
+    return o;
+  }
+  const MARG = 0.12, MAXP = 7;
+  // odsunięcie punktu p (z rdzeniem b, dłoń h) od bryły o indeksie i; zwraca przesunięcie w cm (−1 = rdzeń w bryle)
+  function pushOne(T, i, p, b, h) {
+    const o = i * 16, kd = T[o + 3], d = [p[0] - T[o], p[1] - T[o + 1], p[2] - T[o + 2]], e = [b[0] - p[0], b[1] - p[1], b[2] - p[2]], q = [0, 0, 0], r = [0, 0, 0], H = [T[o + 7], T[o + 11], T[o + 15]];
+    for (let a = 0; a < 3; a++) { const k = o + 4 + a * 4; q[a] = d[0] * T[k] + d[1] * T[k + 1] + d[2] * T[k + 2]; r[a] = e[0] * T[k] + e[1] * T[k + 1] + e[2] * T[k + 2]; H[a] += MARG; }
+    let t0 = -1e9, t1 = 1e9;
+    if (h > 0.5) { // dłoń i but (sztywne): najbliższa ściana, ale nie na wylot i nie w dół
+      const w = [0, 0, 0]; let m = 1e9, v = 0, mx = 0;
+      if (kd === 2) { const l = Math.hypot(q[0], q[1], q[2]) || 1; mx = m = H[0] - l; if (m <= 0) return 0; for (let c = 0; c < 3; c++) w[c] = d[c] / l; }
+      else {
+        const rad = kd === 1; let l = 1;
+        if (rad) { l = Math.hypot(q[0], q[2]) || 1; mx = H[0] - l; if (mx <= 0 || Math.abs(q[1]) >= H[1]) return 0; if (H[1] > H[0] * 0.8) { m = v = mx; for (let c = 0; c < 3; c++) w[c] = (q[0] * T[o + 4 + c] + q[2] * T[o + 12 + c]) / l; } else mx = Math.min(mx, H[1] - Math.abs(q[1])); }
+        else for (let a = 0; a < 3; a++) if (Math.abs(q[a]) >= H[a]) return 0;
+        if (m > 1e8) for (let a = 0; a < 3; a++) for (let s = -1; s <= 1; s += 2) { if (rad && a !== 1) continue;
+          const k = o + 4 + a * 4, x = H[a] - s * q[a], g = x + (s * (q[a] + r[a]) < H[a] ? 3 : 0) + (s * T[k + 1] < -0.5 ? 4 : 0);
+          if (g < m) { m = g; v = x; for (let c = 0; c < 3; c++) w[c] = s * T[k + c]; } }
+        if (rad && l > 0 && H[0] - l < v) { v = H[0] - l; for (let c = 0; c < 3; c++) w[c] = (q[0] * T[o + 4 + c] + q[2] * T[o + 12 + c]) / l; }
+      }
+      if (kd === 2) v = m; if (v > MAXP) return v; for (let c = 0; c < 3; c++) p[c] += w[c] * v; return v;
+    }
+    const slab = (x, v, s) => { if (Math.abs(v) < 1e-6) { if (Math.abs(x) > s) { t0 = 1; t1 = 0; } return; } const a = (-s - x) / v, c = (s - x) / v; t0 = Math.max(t0, Math.min(a, c)); t1 = Math.min(t1, Math.max(a, c)); };
+    const quad = (A, B, C) => { const D = B * B - A * C; if (D <= 0 || A < 1e-9) { if (C > 0) { t0 = 1; t1 = 0; } return; } const s = Math.sqrt(D); t0 = Math.max(t0, (-B - s) / A); t1 = Math.min(t1, (-B + s) / A); };
+    if (kd === 2) quad(r[0] * r[0] + r[1] * r[1] + r[2] * r[2], q[0] * r[0] + q[1] * r[1] + q[2] * r[2], q[0] * q[0] + q[1] * q[1] + q[2] * q[2] - H[0] * H[0]);
+    else if (kd === 1) { quad(r[0] * r[0] + r[2] * r[2], q[0] * r[0] + q[2] * r[2], q[0] * q[0] + q[2] * q[2] - H[0] * H[0]); slab(q[1], r[1], H[1]); }
+    else for (let a = 0; a < 3; a++) slab(q[a], r[a], H[a]);
+    if (t1 <= t0 || t1 <= 0 || t0 >= 1) return 0; if (t1 >= 1) return -1;
+    const m = t1 * Math.hypot(e[0], e[1], e[2]); if (m > MAXP) return m; for (let c = 0; c < 3; c++) p[c] += e[c] * t1; return m;
+  }
+  // --- ciało o ciało: kończyny jako zwężane kapsuły [staw, staw, od, do, r0, r1, kości ugniatane]; głębokość liczona wzdłuż drogi do rdzenia
+  const TOR = [0, 1, 2], CAP = [];
+  for (const s of ['L', 'R']) { const l = s === 'L', th = l ? 13 : 16, th2 = l ? 16 : 13, sh = l ? 14 : 17, sh2 = l ? 17 : 14, ua2 = l ? 10 : 6, fa2 = l ? 11 : 7;
+    CAP.push({ a: 'el' + s, b: 'wr' + s, t: [0.12, 1], r: [4.9, 3.0], z: l ? [2.2, 0, 0] : [2.2, 0, 0], on: [...TOR, th, th2, sh, sh2, ua2, ...(l ? [fa2] : [])] });
+    CAP.push({ h: s, r: [2.9, 2.9], on: [...TOR, th, th2, sh, sh2, ua2, fa2] });
+    CAP.push({ a: 'sh' + s, b: 'el' + s, t: [0.42, 0.95], r: [5.2, 4.4], on: TOR });
+    CAP.push({ a: 'kn' + s, b: 'an' + s, t: [0.3, 0.98], r: [5.6, 3.6], on: [...TOR, th2, ...(l ? [sh2] : [])] });
+    CAP.push({ a: 'hip' + s, b: 'kn' + s, t: [0.5, 0.97], r: [7.6, 5.8], on: [1, 2, ...(l ? [th2] : [])] });
+  }
+  const NC = CAP.length, MASK = CAP.map((c) => { let m = 0; for (const j of c.on) m |= 1 << j; return m; });
+  function caps(sol, out) { // na kapsułę 2 x vec4: [A, r0] [B, r1]
+    out = out || new Float32Array(NC * 8); const IX = E3.SK.IX;
+    CAP.forEach((c, i) => { let A, B; if (c.h) { const h = sol.hand[c.h], W = sol.P[IX['wr' + c.h]]; if (!h) { out.fill(0, i * 8, i * 8 + 8); return; } A = V.add(W, V.mul(h.F, 2)); B = V.add(W, V.mul(h.F, h.style === 'fist' ? 8.5 : 15)); if (h.style === 'fist') B = V.add(B, V.mul(h.N, 1.6)); } else { const a = sol.P[IX[c.a]], b = sol.P[IX[c.b]]; A = V.lerp(a, b, c.t[0]); B = V.lerp(a, b, c.t[1]); }
+      const fl = c.h && sol.hand[c.h].style !== 'fist'; out.set([A[0], A[1], A[2], fl ? 1.7 : c.r[0], B[0], B[1], B[2], fl ? 1.2 : c.r[1]], i * 8); });
+    return out;
+  }
+  function sdc(C, o, x, y, z) { const ax = C[o], ay = C[o + 1], az = C[o + 2], ux = C[o + 4] - ax, uy = C[o + 5] - ay, uz = C[o + 6] - az, t = Math.max(0, Math.min(1, ((x - ax) * ux + (y - ay) * uy + (z - az) * uz) / (ux * ux + uy * uy + uz * uz + 1e-6))); return Math.hypot(x - ax - ux * t, y - ay - uy * t, z - az - uz * t) - C[o + 3] - (C[o + 7] - C[o + 3]) * t; }
+  function pushCap(C, i, p, b) { const o = i * 8; if (C[o + 3] <= 0 || sdc(C, o, p[0], p[1], p[2]) >= 0.1) return 0; 
+    let lo = 0, hi = 1; for (let k = 0; k < 6; k++) { const m = (lo + hi) / 2; if (sdc(C, o, p[0] + (b[0] - p[0]) * m, p[1] + (b[1] - p[1]) * m, p[2] + (b[2] - p[2]) * m) < 0.1) lo = m; else hi = m; }
+    const d = hi * Math.hypot(b[0] - p[0], b[1] - p[1], b[2] - p[2]); const s = hi * Math.min(1, 4 / Math.max(d, 1e-3)); for (let k = 0; k < 3; k++) p[k] += (b[k] - p[k]) * s; return d; }
+  // --- chwyt: pięść układa się na najbliższym uchwycie (oś dłoni = oś uchwytu, środek chwytu na osi); płynnie zanika z odległością
+  const sm = (a, b, x) => { x = Math.max(0, Math.min(1, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
+  function snapGrip(items, sol, p) {
+    const S = {}, GR = E3.SK.GRIP;
+    for (const s of ['L', 'R']) {
+      const h = sol.hand[s]; if (!h || h.style !== 'fist') continue; let best = null;
+      for (const it of items) { if (it.mesh.unit || (it.prop && (it.prop.hand || it.prop.j))) continue;
+        for (const q of partsOf(it.mesh)) { if (q.kind !== 'cyl') continue; const w = world(q, it.m); if (w.h[0] > 2.7 || w.h[1] < 3.4) continue;
+          const A = w.ax[1], d = V.sub(h.c, w.c), a = V.dot(d, A), over = Math.max(0, Math.abs(a) - w.h[1] + 3), e = V.sub(d, V.mul(A, Math.max(-w.h[1], Math.min(w.h[1], a)))), r = V.len(V.sub(d, V.mul(A, a)));
+          const tilt = Math.asin(Math.min(1, Math.abs(V.dot(A, h.F)))) * 57.3, k = (1 - sm(4.6, 6.6, V.len(e))) * (1 - sm(50, 68, tilt)); if (k <= 0) continue;
+          const cost = r + tilt * 0.05 + over; if (!best || cost < best.cost) best = { cost, k, A, a, r, w, c: V.sub(h.c, V.sub(d, V.mul(A, Math.max(-w.h[1] + 3, Math.min(w.h[1] - 3, a))))), w0: w.c }; } }
+      if (best) S[s] = best;
+    }
+    if (S.L && S.R && V.dist(S.L.w0, S.R.w0) < 0.01 && Math.abs(S.L.a - S.R.a) < 8) return null; // obie dłonie na jednym krótkim trzonku
+    let P2 = null;
+    for (const s in S) { const b = S[s], h = sol.hand[s]; let A = b.A; const x = V.dot(A, h.B); if (x < 0) A = V.mul(A, -1);
+      if (Math.abs(x) < 0.45) { // uchwyt niemal prostopadły do dłoni: obrót przedramienia tak, by kciuk był u góry albo do środka
+        const up = [s === 'L' ? -0.5 : 0.5, 1, 0.3], F = h.F, t = V.dot(V.cross(h.N, F), h.B) > 0 ? 1 : -1; void F; void t; if (V.dot(A, up) * Math.sign(V.dot(h.B, up) || 1) < 0) A = V.mul(A, -1); }
+      const ang = Math.acos(Math.max(-1, Math.min(1, V.dot(h.B, A)))); const dc = V.len(V.sub(b.c, h.c)); if (ang < 0.02 && dc < 0.1) continue;
+      let ax = V.cross(h.B, A); ax = V.len(ax) > 1e-4 ? V.norm(ax) : h.F; const q = E3.Q.axis(ax, ang * 57.29578 * b.k), F = E3.Q.rot(q, h.F), N = E3.Q.rot(q, h.N), c = V.lerp(h.c, b.c, b.k);
+      const L = 'a' + s, lim = E3.SK.LIMB[L], Sh = sol.P[lim.r], El = sol.P[lim.m], W = V.sub(c, V.add(V.mul(F, GR[0]), V.mul(N, GR[1]))), u = V.norm(V.sub(sol.P[lim.e], Sh)); let v = V.perp(V.sub(El, Sh), u);
+      if (V.len(v) < 0.22 * lim.a && sol.hinge && sol.hinge[L]) v = V.cross(sol.hinge[L], u); v = V.len(v) > 1e-6 ? V.norm(v) : [0, 0, -1];
+      P2 = P2 || Object.assign({}, p); P2[L] = { w: W, pole: v, hf: F, hn: N, h: 'fist', rel: 'w' }; }
+    return P2;
+  }
+  E3.CT = { snapGrip, NC, MASK, CAP, caps, pushCap, NP, part, moved, partsOf, world, prims, core, cores, pushOne, dist, MARG, MAXP };
+})();
+
+;
 // ---- gear.js ----
 // E3 — geometria sprzętu: prymitywy (zaokrąglony prostopadłościan, walec, kula, torus) i modele urządzeń.
 (function () {
@@ -822,7 +965,7 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
   };
   function Geo() { this.p = []; this.n = []; this.c = []; this.i = []; }
   Geo.prototype.push = function (pos, nor, idx, col, mtx) {
-    const base = this.p.length / 3;
+    const base = this.p.length / 3; (this.parts || (this.parts = [])).push(E3.CT.part(pos, mtx));
     for (let k = 0; k < pos.length; k += 3) {
       const p = mtx ? M.xf(mtx, [pos[k], pos[k + 1], pos[k + 2]]) : [pos[k], pos[k + 1], pos[k + 2]];
       let n = [nor[k], nor[k + 1], nor[k + 2]];
@@ -833,7 +976,7 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
     return this;
   };
   Geo.prototype.merge = function (g, mtx) {
-    const base = this.p.length / 3;
+    const base = this.p.length / 3; (this.parts || (this.parts = [])).push(...E3.CT.moved(g.parts || [], mtx));
     for (let k = 0; k < g.p.length; k += 3) {
       const p = mtx ? M.xf(mtx, [g.p[k], g.p[k + 1], g.p[k + 2]]) : [g.p[k], g.p[k + 1], g.p[k + 2]];
       let n = [g.n[k], g.n[k + 1], g.n[k + 2]];
@@ -951,7 +1094,7 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
   // hantel z okrągłymi, gumowanymi głowicami wzdłuż osi X, środek w (0,0,0)
   MODELS.dumbbell = function (o) {
     const g = new Geo(), hw = o.head || 6.2, hl = o.hl || 8.5, grip = o.grip || 13.5;
-    cylAB(g, [-grip / 2 - 1.5, 0, 0], [grip / 2 + 1.5, 0, 0], 1.65, C.chrome, 24);
+    cylAB(g, [-grip / 2 - 1.5, 0, 0], [grip / 2 + 1.5, 0, 0], 1.5, C.chrome, 24);
     for (const s of [-1, 1]) {
       cylAB(g, [s * (grip / 2), 0, 0], [s * (grip / 2 + 1.4), 0, 0], 2.7, C.chrome, 28, 0.5);
       const a = [s * (grip / 2 + 1.4), 0, 0], b = [s * (grip / 2 + 1.4 + hl), 0, 0];
@@ -1082,17 +1225,17 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
   // drążek do podciągania: drążek wzdłuż X na wysokości o.h, w (0, h, 0)
   addM('pullbar', function (o) {
     const g = new Geo(), h = o.h || 228, w = o.w || 130;
-    for (const x of [-w / 2, w / 2]) { box(g, [x, (h + 12) / 2, -22], [8, h + 12, 8]); box(g, [x, 2.5, -10], [10, 5, 80], C.frame, 1.2); foot(g, x, -46); foot(g, x, 26); tube(g, [x, h, -22], [x, h, 0], 2.2); }
-    cylAB(g, [-w / 2 - 4, h, 0], [w / 2 + 4, h, 0], 1.6, C.chrome, 16);
+    for (const x of [-w / 2, w / 2]) { box(g, [x, (h + 12) / 2, -42], [8, h + 12, 8]); box(g, [x, 2.5, -16], [10, 5, 80], C.frame, 1.2); foot(g, x, -54); foot(g, x, 26); tube(g, [x, h, -42], [x, h, 0], 2.2); }
+    cylAB(g, [-w / 2 - 4, h, 0], [w / 2 + 4, h, 0], 1.5, C.chrome, 16);
     for (const x of [-w / 2 + 6, w / 2 - 6]) cylAB(g, [x - 5, h, 0], [x + 5, h, 0], 2.1, C.rubber, 14, 0.5);
-    box(g, [0, h + 12, -22], [w + 8, 6, 8]);
+    box(g, [0, h + 12, -42], [w + 8, 6, 8]);
     return g;
   });
   // poręcze: dwa drążki wzdłuż Z w x = ±s/2 na wysokości o.h (środek drążków w z = 0)
   addM('dipbars', function (o) {
     const g = new Geo(), h = o.h || 118, s = o.s || 54, L = o.len || 60;
     for (const x of [-s / 2, s / 2]) {
-      cylAB(g, [x, h, -L / 2], [x, h, L / 2], 2.2, C.chrome, 14); cylAB(g, [x, h, -L / 2 + 4], [x, h, L / 2 - 4], 2.5, C.rubber, 14, 0.6);
+      cylAB(g, [x, h, -L / 2], [x, h, L / 2], 1.4, C.chrome, 14); cylAB(g, [x, h, -L / 2 + 4], [x, h, L / 2 - 4], 1.5, C.rubber, 14, 0.6);
       for (const z of [-L / 2, L / 2]) { tube(g, [x + Math.sign(x) * 3, 0, z * 1.3], [x, h, z], 2.4); foot(g, x + Math.sign(x) * 3, z * 1.3); }
     }
     box(g, [0, 4, -L / 2 * 1.3], [s + 10, 6, 6]); box(g, [0, 4, L / 2 * 1.3], [s + 10, 6, 6]);
@@ -1128,7 +1271,7 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
   addM('captain', function () { // poręcze z oparciem do unoszenia kolan
     const g = new Geo();
     padAt(g, [0, 134, -15.5], [28, 58, 7], rx(0), C.pad); box(g, [0, 100, -24], [10, 200, 8]);
-    for (const s of [-1, 1]) { padAt(g, [s * 25, 109, 10], [12, 7, 34], rx(0), C.pad); tube(g, [s * 25, 103, -20], [s * 25, 103, 26], 2.4); tube(g, [s * 25, 103, -20], [0, 103, -24], 2.4); cylAB(g, [s * 25, 104, 30], [s * 25, 126, 30], 1.9, C.rubber, 14, 0.6);
+    for (const s of [-1, 1]) { padAt(g, [s * 25, 109, 10], [12, 7, 34], rx(0), C.pad); tube(g, [s * 25, 103, -20], [s * 25, 103, 26], 2.4); tube(g, [s * 25, 103, -20], [0, 103, -24], 2.4); cylAB(g, [s * 25, 104, 30], [s * 25, 126, 30], 1.5, C.rubber, 14, 0.6);
       tube(g, [s * 25, 103, 26], [s * 25, 104, 30], 2.2); box(g, [s * 30, 3, 4], [7, 6, 80], C.frame, 1.2); tube(g, [s * 30, 4, -30], [s * 25, 103, -18], 2.6); foot(g, s * 30, -30); foot(g, s * 30, 38); }
     box(g, [0, 3, -28], [66, 6, 7], C.frame, 1.2);
     return g;
@@ -1171,7 +1314,7 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
     padAt(g, [0, 30, -6], [40, 8, 40], rx(-12));             // siedzisko
     padAt(g, [0, 56, -38], [40, 8, 62], rx(o.back == null ? 32 : o.back)); // oparcie
     box(g, [0, 14, -14], [26, 26, 30]); tube(g, [0, 46, -48], [0, 3, -52], 3);
-    for (const s of [-1, 1]) { tube(g, [s * 26, 20, -10], [s * 30, 44, -6], 1.6, C.frameL); cylAB(g, [s * 30, 44, -4], [s * 30, 44, 12], 2.1, C.rubber, 12, 0.5); }
+    for (const s of [-1, 1]) { tube(g, [s * 26, 20, -10], [s * 30, 37, 4], 1.6, C.frameL); cylAB(g, [s * 30, 36, 4], [s * 30, 52, 4], 1.5, C.rubber, 12, 0.5); }
     return g;
   });
   // platforma suwnicy z saniami (rekwizyt, podąża za stopami): układ lokalny Y = w górę płyty, Z = od ćwiczącego; lico płyty w z = 0
@@ -1203,7 +1346,7 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
     const g = new Geo(); padAt(g, [0, -18, -10], [40, 70, 8]);
     for (const s of [-1, 1]) { padAt(g, [s * 14, 21.5, 2], [12, 8, 20]); }
     box(g, [0, -18, -16], [50, 60, 4], C.frame);
-    for (const s of [-1, 1]) { tube(g, [s * 24, -34, -16], [s * 34, -34, -10], 1.8); tube(g, [s * 34, -34, -10], [s * 34, -34, 20], 1.8); cylAB(g, [s * 34, -34, 20], [s * 34, -8, 20], 1.7, C.rubber, 14, 0.5); } // uchwyty w dłoniach
+    for (const s of [-1, 1]) { tube(g, [s * 24, -34, -16], [s * 34, -34, -10], 1.8); tube(g, [s * 34, -34, -10], [s * 34, -34, 20], 1.8); cylAB(g, [s * 34, -34, 20], [s * 34, -8, 20], 1.5, C.rubber, 14, 0.5); } // uchwyty w dłoniach
     return g;
   });
   // ---------- maszyny z siedziskiem: siedzisko w (0, sh, 0), oparcie z tyłu (-Z) ----------
@@ -1222,7 +1365,7 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
     if (o.armpad) { const [ay, az0, aa] = o.armpad, az = az0 + 2.4; padAt(g, [0, ay - 2, az], [50, 6.4, 26], rx(-(aa || 40))); tube(g, [0, sh - 8, az - 6], [0, ay - 6, az], 3); }
     const tw = o.tower || 'back';
     if (tw !== 'none') {
-      const tp = tw === 'back' ? [0, 0, bz - 46] : tw === 'front' ? [0, 0, 70] : tw === 'L' ? [62, 0, -10] : [-62, 0, -10];
+      const tp = tw === 'back' ? [0, 0, bz - 46] : tw === 'front' ? [0, 0, o.tz || 70] : tw === 'L' ? [62, 0, -10] : [-62, 0, -10];
       box(g, V.add(tp, [0, 110, 0]), [36, 220, 16], C.frame, 1.4); box(g, V.add(tp, [0, 2.5, 0]), [50, 5, 30], C.frame, 1.2);
       stack(g, V.add(tp, [0, 0, tw === 'back' ? -14 : tw === 'front' ? 14 : 0]), 12, 22);
       if (o.top) { box(g, [0, o.top[0], (o.top[1] + tp[2]) / 2], [10, 9, Math.abs(o.top[1] - tp[2]) + 10]); }
@@ -1231,7 +1374,7 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
   });
   // dźwignia maszyny z uchwytem (rekwizyt na dłoni): pręt + uchwyt
   addM('mhandle', function (o) {
-    const g = new Geo(); cylAB(g, [-6.5, 0, 0], [6.5, 0, 0], 1.9, C.rubber, 14, 0.6); cylAB(g, [-8, 0, 0], [8, 0, 0], 1.2, C.chrome, 10); return g;
+    const g = new Geo(); cylAB(g, [-6.5, 0, 0], [6.5, 0, 0], 1.5, C.rubber, 14, 0.6); cylAB(g, [-8, 0, 0], [8, 0, 0], 1.2, C.chrome, 10); return g;
   });
   // poduszka wałka (rekwizyt): walec wzdłuż X
   addM('roll', function (o) { const g = new Geo(), L = o.len || 34, r = o.r || 6; cylAB(g, [-L / 2, 0, 0], [L / 2, 0, 0], r, C.pad, 20, 2); cylAB(g, [-L / 2 - 2, 0, 0], [L / 2 + 2, 0, 0], 1.4, C.chrome, 10); return g; });
@@ -1253,7 +1396,7 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
     const g = new Geo();
     padAt(g, [0, 62.4, 28], [36, 8, 60], rx(-6)); padAt(g, [0, 68.2, -12], [36, 8, 34], rx(18));
     box(g, [0, 3, 0], [56, 6, 120], C.frame, 1.2); box(g, [0, 34, 20], [8, 60, 8]); box(g, [0, 34, -24], [8, 60, 8]);
-    for (const s of [-1, 1]) cylAB(g, [s * 10, 70, 62], [s * 22, 72, 58], 2, C.rubber, 10);
+    for (const s of [-1, 1]) cylAB(g, [s * 10, 70, 62], [s * 22, 72, 58], 1.5, C.rubber, 10);
     box(g, [26, 68, -40], [8, 12, 12]); tube(g, [26, 6, -40], [26, 62, -40], 3); for (const x of [-24, 24]) { foot(g, x, -55); foot(g, x, 55); }
     box(g, [-46, 110, 10], [30, 220, 16], C.frame, 1.4); stack(g, [-46, 0, -4], 12, 20);
     return g;
@@ -1315,7 +1458,7 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
     const g = new Geo(); box(g, [0, 3, 10], [56, 6, 150], C.frame, 1.2); for (const x of [-24, 24]) { foot(g, x, -60); foot(g, x, 80); }
     padAt(g, [0, 50, -20], [44, 8, 40]); padAt(g, [0, 82, -48], [44, 60, 8], rx(-22)); tube(g, [0, 6, -20], [0, 44, -20], 4);
     box(g, [0, 46, 60], [24, 50, 36], C.frameL, 6); box(g, [0, 96, 66], [28, 14, 8], C.frame, 2); tube(g, [0, 70, 62], [0, 92, 66], 2.4);
-    for (const s of [-1, 1]) tube(g, [s * 24, 50, -14], [s * 26, 44, 4], 1.6, C.rubber);
+    for (const s of [-1, 1]) tube(g, [s * 24, 50, -14], [s * 26, 44, 4], 1.5, C.rubber);
     return g;
   });
   addM('rower', function (o) { // ergometr wioślarski: szyna wzdłuż Z, koło zamachowe z przodu (+Z)
@@ -1350,14 +1493,14 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
   });
   addM('stepper', function (o) { // stepper z pedałami: poręcze po bokach
     const g = new Geo(); box(g, [0, 3, 0], [70, 6, 90], C.frame, 1.2); box(g, [0, 60, 36], [26, 110, 14], C.frame, 2);
-    for (const s of [-1, 1]) { tube(g, [s * 30, 6, 40], [s * 30, 106, 30], 2.4); tube(g, [s * 30, 106, 30], [s * 30, 106, -10], 2, C.rubber); }
+    for (const s of [-1, 1]) { tube(g, [s * 30, 6, 40], [s * 30, 106, 30], 2.4); tube(g, [s * 30, 106, 30], [s * 30, 106, -10], 1.5, C.rubber); }
     return g;
   });
   addM('stairmill', function (o) { // schody ruchome: stopnie wznoszą się w stronę konsoli (+Z); użytkownik stoi na stopniach 1–2 (y 27 i 46, z -55 i -32)
     const g = new Geo(); box(g, [0, 3, -20], [86, 6, 150], C.frame, 1.2);
     for (let k = 0; k < 6; k++) box(g, [0, 8 + k * 19, -78 + k * 23], [62, 3, 24], C.frameL, 1);
     box(g, [0, 60, 50], [74, 120, 12], C.frame, 2); box(g, [0, 138, 56], [62, 34, 10], C.frame, 3); box(g, [0, 142, 50], [44, 18, 2], [0.1, 0.25, 0.35, 0.66], 1);
-    for (const s of [-1, 1]) { box(g, [s * 40, 30, -20], [6, 60, 136], C.frame, 2); tube(g, [s * 34, 60, 40], [s * 34, 128, 40], 2, C.frame); tube(g, [s * 34, 128, 40], [s * 34, 128, -62], 2, C.rubber); tube(g, [s * 34, 128, -62], [s * 38, 96, -70], 2, C.frame); }
+    for (const s of [-1, 1]) { box(g, [s * 40, 30, -20], [6, 60, 136], C.frame, 2); tube(g, [s * 34, 60, 40], [s * 34, 128, 40], 2, C.frame); tube(g, [s * 34, 128, 40], [s * 34, 128, -62], 1.5, C.rubber); tube(g, [s * 34, 128, -62], [s * 38, 96, -70], 2, C.frame); }
     return g;
   });
   addM('airbike', function (o) { // rower powietrzny: siodełko (0, 96, -16), wentylator z przodu
@@ -1403,13 +1546,13 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
   addM('slider', function (o) { const g = new Geo(); cylAB(g, [0, 0, 0], [0, 1.2, 0], 9, [0.2, 0.2, 0.22, 0.66], 20, 0.4); return g; });
   addM('balloon', function (o) { const g = new Geo(); sphAt(g, [0, 0, 0], 9, [0.85, 0.3, 0.3, 0.66]); cylAB(g, [0, -9, 0], [0, -12, 0], 1.5, [0.85, 0.3, 0.3, 0.66], 10); return g; });
   addM('rope2', function (o) { const g = new Geo(); for (const s of [-1, 1]) { cylAB(g, [s * 3, 0, 0], [s * 3, 0, -14], 1.8, C.cable, 10, 0.6); cylAB(g, [s * 3, 0, 1], [s * 3, 0, -2], 2.4, C.rubber, 12); } return g; });
-  addM('dh', function (o) { const g = new Geo(); cylAB(g, [-5.5, 0, 0], [5.5, 0, 0], 1.8, C.rubber, 14, 0.5); const t = prim.torus(7.2, 0.7, 24, 8); g.push(t.pos, t.nor, t.idx, C.chrome, E3.M.qts(Q.id(), [0, 0, o && o.back ? -4.2 : 4.2], [1, 1, 1.05])); return g; }); // o.back: pętla od strony nadgarstka (wypychanie linki)
-  addM('handle1', function (o) { const g = new Geo(); cylAB(g, [-6, 0, 0], [6, 0, 0], 1.8, C.rubber, 14, 0.5); return g; });
+  addM('dh', function (o) { const g = new Geo(); cylAB(g, [-5.5, 0, 0], [5.5, 0, 0], 1.5, C.rubber, 14, 0.5); const t = prim.torus(7.2, 0.7, 24, 8); g.push(t.pos, t.nor, t.idx, C.chrome, E3.M.qts(Q.id(), [0, 0, o && o.back ? -4.2 : 4.2], [1, 1, 1.05])); return g; }); // o.back: pętla od strony nadgarstka (wypychanie linki)
+  addM('handle1', function (o) { const g = new Geo(); cylAB(g, [-6, 0, 0], [6, 0, 0], 1.5, C.rubber, 14, 0.5); return g; });
   addM('platefat', function (o) { const g = new Geo(), r = o.r || 17; cylAB(g, [0, 0, -1.7], [0, 0, 1.7], r, C.plate, 28, 0.6); cylAB(g, [0, 0, -1.9], [0, 0, 1.9], 3, C.chrome, 14); return g; }); // talerz w płaszczyźnie XY
   addM('db', function (o) { return MODELS.dumbbell({ head: (o.s || 1) * 6.2, hl: (o.s || 1) * 8.5, grip: 13.5 }); });
   addM('gloves', function (o) { const g = new Geo(); sphAt(g, [0, 0, 0], 6.2, [0.7, 0.15, 0.12, 0.33]); return g; });
-  addM('trxhandle', function (o) { const g = new Geo(); cylAB(g, [-6, 0, 0], [6, 0, 0], 1.7, C.rubber, 14, 0.5); return g; });
-  addM('jrope', function (o) { const g = new Geo(); cylAB(g, [0, -5, 0], [0, 6, 0], 1.6, C.rubber, 10, 0.5); return g; });
+  addM('trxhandle', function (o) { const g = new Geo(); cylAB(g, [-6, 0, 0], [6, 0, 0], 1.5, C.rubber, 14, 0.5); return g; });
+  addM('jrope', function (o) { const g = new Geo(); cylAB(g, [0, -5, 0], [0, 6, 0], 1.5, C.rubber, 10, 0.5); return g; });
 })();
 
 ;
@@ -1941,7 +2084,9 @@ vec3 lit(vec3 W, vec3 N, vec3 alb, float rough, float metal, float wrap, float s
 }`;
   const VS_BODY = `#version 300 es
 precision highp float;
-layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec4 aJ; layout(location=3) in vec4 aW; layout(location=4) in vec4 aM; layout(location=5) in float aG; layout(location=6) in float aPt; layout(location=7) in vec2 aUV;
+layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec4 aJ; layout(location=3) in vec4 aW; layout(location=4) in vec4 aM; layout(location=5) in float aG; layout(location=6) in float aPt; layout(location=7) in vec2 aUV; layout(location=8) in vec4 aB;
+uniform vec4 uPr[64]; uniform int uPn; uniform float uFy; uniform vec4 uCa[20]; uniform int uCm[10];
+float sdc(int i, vec3 x) { vec4 a = uCa[i * 2], b = uCa[i * 2 + 1]; vec3 u = b.xyz - a.xyz; float t = clamp(dot(x - a.xyz, u) / (dot(u, u) + 1e-6), 0.0, 1.0); return length(x - a.xyz - u * t) - mix(a.w, b.w, t); }
 uniform mat4 uB[21]; uniform mat4 uVP; uniform vec2 uHand; uniform vec3 uA[48]; uniform vec4 uSJ[6]; uniform vec4 uSN[6]; uniform vec4 uQ[21]; uniform vec4 uD[21]; uniform float uDQ;
 out vec3 vW; out vec3 vN; out vec3 vAct; out vec3 vR; out float vE; out float vG; out vec2 vDbg; out vec3 vRN; out vec2 vUV; out vec3 vC0; out vec3 vC1; out vec3 vC2; flat out float vPt;
 float bw(float b) { return (abs(aJ.x - b) < 0.5 ? aW.x : 0.0) + (abs(aJ.y - b) < 0.5 ? aW.y : 0.0) + (abs(aJ.z - b) < 0.5 ? aW.z : 0.0) + (abs(aJ.w - b) < 0.5 ? aW.w : 0.0); }
@@ -1952,6 +2097,28 @@ void soft(int i, float wa, float wb, float side0, inout vec3 p, inout vec3 n) { 
   vec3 m = uSN[i].xyz; float d = dot(p - uSJ[i].xyz, m);
   float c = prox ? max(0.0, 0.15 - d) : min(0.0, -0.15 - d);
   if (c != 0.0) { p += m * c * k; n = normalize(mix(normalize(n), prox ? -m : m, clamp(abs(c) * k / 2.5, 0.0, 0.85))); }
+}
+// ugięcie skóry na sprzęcie (to samo co E3.CT.pushOne w contact.js): b = rdzeń ciała, h = dłoń lub but
+void slab(float x, float v, float s, inout float t0, inout float t1) { if (abs(v) < 1e-6) { if (abs(x) > s) { t0 = 1.0; t1 = 0.0; } return; } float a = (-s - x) / v, c = (s - x) / v; t0 = max(t0, min(a, c)); t1 = min(t1, max(a, c)); }
+void quad(float A, float B, float C, inout float t0, inout float t1) { float D = B * B - A * C; if (D <= 0.0 || A < 1e-9) { if (C > 0.0) { t0 = 1.0; t1 = 0.0; } return; } float s = sqrt(D); t0 = max(t0, (-B - s) / A); t1 = min(t1, (-B + s) / A); }
+vec3 pushOut(int i, vec3 p, vec3 b, float hnd) {
+  vec4 P0 = uPr[i * 4]; vec3 d = p - P0.xyz, e = b - p; mat3 A = mat3(uPr[i * 4 + 1].xyz, uPr[i * 4 + 2].xyz, uPr[i * 4 + 3].xyz);
+  vec3 H = vec3(uPr[i * 4 + 1].w, uPr[i * 4 + 2].w, uPr[i * 4 + 3].w) + 0.12, q = d * A, r = e * A;
+  if (hnd > 0.5) {
+    if (P0.w > 1.5) { float l = max(length(q), 1e-4), g = H.x - l; return g > 0.0 && g < 7.0 ? p + d / l * g : p; }
+    vec3 w = vec3(0.0); float v = 0.0;
+    if (P0.w > 0.5) { float l = max(length(q.xz), 1e-4), g = H.x - l; if (g <= 0.0 || abs(q.y) >= H.y) return p; w = (q.x * A[0] + q.z * A[2]) / l; v = g;
+      if (H.y <= H.x * 0.8) { float m = 1e9, bv = 0.0; vec3 bw3 = w; for (int s = -1; s <= 1; s += 2) { float f = float(s), x = H.y - f * q.y, k = x + (f * (q.y + r.y) < H.y ? 3.0 : 0.0) + (f * A[1].y < -0.5 ? 4.0 : 0.0); if (k < m) { m = k; bv = x; bw3 = f * A[1]; } } if (bv <= g) { v = bv; w = bw3; } } }
+    else { if (any(greaterThanEqual(abs(q), H))) return p; float m = 1e9;
+      for (int a = 0; a < 3; a++) for (int s = -1; s <= 1; s += 2) { float f = float(s), x = H[a] - f * q[a], k = x + (f * (q[a] + r[a]) < H[a] ? 3.0 : 0.0) + (f * A[a].y < -0.5 ? 4.0 : 0.0); if (k < m) { m = k; v = x; w = f * A[a]; } } }
+    return v < 7.0 ? p + w * v : p;
+  }
+  float t0 = -1e9, t1 = 1e9;
+  if (P0.w > 1.5) quad(dot(r, r), dot(q, r), dot(q, q) - H.x * H.x, t0, t1);
+  else if (P0.w > 0.5) { quad(dot(r.xz, r.xz), dot(q.xz, r.xz), dot(q.xz, q.xz) - H.x * H.x, t0, t1); slab(q.y, r.y, H.y, t0, t1); }
+  else { slab(q.x, r.x, H.x, t0, t1); slab(q.y, r.y, H.y, t0, t1); slab(q.z, r.z, H.z, t0, t1); }
+  if (t1 <= t0 || t1 <= 0.0 || t0 >= 1.0 || t1 >= 1.0 || t1 * length(e) > 7.0) return p;
+  return p + e * t1;
 }
 void main() {
   mat4 m = uB[int(aJ.x + 0.5)] * aW.x + uB[int(aJ.y + 0.5)] * aW.y + uB[int(aJ.z + 0.5)] * aW.z + uB[int(aJ.w + 0.5)] * aW.w;
@@ -1975,6 +2142,11 @@ void main() {
   soft(0, trunk, bw(13.0), aP.z + 0.5, p, nn); soft(1, trunk, bw(16.0), aP.z + 0.5, p, nn);
   soft(2, bw(13.0), bw(14.0), 3.4 - aP.z, p, nn); soft(3, bw(16.0), bw(17.0), 3.4 - aP.z, p, nn);
   soft(4, bw(6.0), bw(7.0), aP.z - 2.3, p, nn); soft(5, bw(10.0), bw(11.0), aP.z - 2.3, p, nn);
+  { vec3 core = (m * vec4(aB.xyz, 1.0)).xyz; 
+    int dj = int((aW.x >= aW.y && aW.x >= aW.z ? aJ.x : aW.y >= aW.z ? aJ.y : aJ.z) + 0.5);
+    for (int i = 0; i < 10; i++) { if (uCa[i * 2].w <= 0.0 || (uCm[i] & (1 << dj)) == 0 || sdc(i, p) >= 0.1) continue; // ciało o ciało
+      float lo = 0.0, hi = 1.0; for (int k = 0; k < 6; k++) { float m = 0.5 * (lo + hi); if (sdc(i, mix(p, core, m)) < 0.1) lo = m; else hi = m; } p = mix(p, core, hi * min(1.0, 4.0 / max(hi * length(core - p), 1e-3))); }
+    if (p.y < uFy) p.y = uFy + 0.05; for (int i = 0; i < uPn; i++) p = pushOut(i, p, core, aB.w); }
   w = vec4(p, 1.0);
   vW = p; vN = nn; vR = aP;
   int i0 = int(aM.x + 0.5), i1 = int(aM.z + 0.5);
@@ -1997,12 +2169,14 @@ float el(vec2 p, vec2 c, vec2 r) { return length((p - c) / r); }
 vec3 bump(vec3 N, float hh, float k) { vec3 dx = dFdx(vW), dy = dFdy(vW); vec3 r1 = cross(dy, N), r2 = cross(N, dx); float det = dot(dx, r1); vec3 g = sign(det) * (dFdx(hh) * r1 + dFdy(hh) * r2); return normalize(abs(det) * N - k * g + 1e-9 * N); }
 void main() {
   // kolor, normalna (w pozycji spoczynkowej) i zagłębienia wypieczone w Blenderze (e3d/blender)
+  if (vPt > 2.5 && vG < 0.5 && ((vPt < 3.5 && vR.y < 97.95) || (vPt > 3.5 && vR.y > 64.5))) discard; // skóra schowana pod spodenkami
   vec3 N = normalize(vN); vec3 r0 = vR; float ax = abs(r0.x);
   if (vPt < 2.5) { vec3 d = normalize(texture(uTN, vUV).xyz * 2.0 - 1.0) - normalize(vRN); N = normalize(N + vC0 * d.x + vC1 * d.y + vC2 * d.z); }
   if (!gl_FrontFacing) N = -N;
   float px = length(fwidth(vR)); float det = 1.0 - smoothstep(0.35, 1.2, px);
   vec3 a = pow(texture(uTC, vUV).rgb, vec3(2.2)), orm = texture(uTO, vUV).rgb; float ao0 = vPt > 2.5 ? 1.0 : orm.r;
   float rough = orm.g, wrap = 0.3, cl = vPt > 3.5 ? 0.0 : smoothstep(0.7, 0.9, orm.b), skin = 1.0 - smoothstep(0.05, 0.4, orm.b);
+  if (vPt < 0.5 && vG < 0.5 && ax < 24.0 && r0.y > 97.0 && r0.y < 100.0 && max(orm.b, 0.75 - a.r * 3.0) > 0.35) { a = vec3(0.41, 0.18, 0.108); cl = 0.0; skin = 1.0; rough = 0.7; N = normalize(vN); ao0 = 0.9; } // brzeg skóry nad paskiem: bez koloru spodenek z sąsiednich tekseli
   if (vPt > 3.5) { cl = 0.0; skin = 1.0; ao0 = 0.45; rough = 0.62; }
   float fx = step(1.5, vPt) * step(vPt, 2.5), shorts = step(0.5, vPt) * step(vPt, 1.5);
   if (r0.y > 160.0 && ax < 8.0) { // gałka oczna: ostra niezależnie od rozdzielczości tekstury
@@ -2029,7 +2203,7 @@ void main() {
   if (uDebug > 0.5) { float id = floor(vDbg.x + 0.5); float hh = fract(id * 0.618034); vec3 pc = clamp(abs(fract(hh + vec3(0.0, 2.0/3.0, 1.0/3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0); a = mix(uSkin, pc * pc, step(0.5, id) * vDbg.y); }
   float sh = mix(1.0, shadowAt(vW, N, 1.0), 0.78);
   float ao = clamp(ao0 * 1.08, 0.25, 1.0); a *= mix(0.82, 1.0, ao);
-  { vec3 v = normalize(uEye - vW); float bk = smoothstep(0.2, 0.45, -dot(N, v)); a *= 1.0 - 0.8 * bk; N = normalize(mix(N, v, bk)); } // wnętrze ust itp. nie świeci
+  { vec3 v = normalize(uEye - vW); float bk = smoothstep(0.2, 0.45, -dot(N, v)); a *= 1.0 - mix(0.8, 0.25, shorts) * bk; N = normalize(mix(N, v, bk)); } // wnętrze ust itp. nie świeci
   vec3 c = lit(vW, N, a, rough, 0.0, mix(0.1, wrap, skin * (1.0 - cl)), sh, ao);
   // rozpraszanie światła w skórze: cieplejszy terminator
   float nl = dot(N, uL1); c += a * vec3(0.5, 0.13, 0.07) * (1.0 - cl) * skin * smoothstep(-0.35, 0.05, nl) * (1.0 - smoothstep(0.05, 0.45, nl)) * 0.55;
@@ -2124,7 +2298,7 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
     };
     // ciało
     const b = this.bodyData; this.bodyCount = b.count; this.bodyType = b.idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
-    this.bodyVao = this._vao([[b.pos, 3], [b.nor, 3], [b.bj, 4], [b.bw, 4], [b.mu, 4], [b.gr, 1], [b.pt, 1], [b.uv, 2]], b.idx);
+    this.bodyVao = this._vao([[b.pos, 3], [b.nor, 3], [b.bj, 4], [b.bw, 4], [b.mu, 4], [b.gr, 1], [b.pt, 1], [b.uv, 2], [b.core, 4]], b.idx);
     const an = gl.getExtension('EXT_texture_filter_anisotropic');
     this.bodyTex = b.tex.map((im) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im); gl.generateMipmap(gl.TEXTURE_2D);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); if (an) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, 4); return t; });
@@ -2146,8 +2320,8 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.smTex, 0);
     gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.unitCyl = this.mesh('__cyl', () => { const g = new E3.GEAR.Geo(); const c = E3.GEAR.prim.cyl(1, 1, 12, true, 0); g.push(c.pos, c.nor, c.idx, [1, 1, 1, 0.66]); return g; });
-    this.unitSph = this.mesh('__sph', () => { const g = new E3.GEAR.Geo(); const c = E3.GEAR.prim.sph(1, 14); g.push(c.pos, c.nor, c.idx, [1, 1, 1, 0.66]); return g; });
+    this.unitCyl = this.mesh('__cyl', () => { const g = new E3.GEAR.Geo(); const c = E3.GEAR.prim.cyl(1, 1, 12, true, 0); g.push(c.pos, c.nor, c.idx, [1, 1, 1, 0.66]); return g; }); this.unitCyl.unit = 'cyl';
+    this.unitSph = this.mesh('__sph', () => { const g = new E3.GEAR.Geo(); const c = E3.GEAR.prim.sph(1, 14); g.push(c.pos, c.nor, c.idx, [1, 1, 1, 0.66]); return g; }); this.unitSph.unit = 'sph';
   };
   Renderer.prototype._vao = function (attrs, idx) {
     const gl = this.gl, vao = gl.createVertexArray(); gl.bindVertexArray(vao);
@@ -2163,7 +2337,7 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
     const g = make(); const a = g.arrays ? g.arrays() : g;
     let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
     for (let i = 0; i < a.pos.length; i += 3) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], a.pos[i + k]); mx[k] = Math.max(mx[k], a.pos[i + k]); }
-    const m = { vao: this._vao([[a.pos, 3], [a.nor, 3], [a.col, 4]], a.idx), count: a.count, type: a.idx instanceof Uint32Array ? this.gl.UNSIGNED_INT : this.gl.UNSIGNED_SHORT, mn, mx };
+    const m = { parts: g.parts, vao: this._vao([[a.pos, 3], [a.nor, 3], [a.col, 4]], a.idx), count: a.count, type: a.idx instanceof Uint32Array ? this.gl.UNSIGNED_INT : this.gl.UNSIGNED_SHORT, mn, mx };
     this.meshes[key] = m;
     if (key[0] !== '_') { // LRU: zwalnianie rzadko używanych siatek sprzętu z pamięci GPU
       this.lru.set(key, 1);
@@ -2229,6 +2403,7 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
     if (u.uQ) { gl.uniform4fv(u.uQ, scene.dq.q); gl.uniform4fv(u.uD, scene.dq.d); gl.uniform1f(u.uDQ, scene.dqMix == null ? 0.7 : scene.dqMix); }
     if (u.uSJ) { gl.uniform4fv(u.uSJ, scene.soft ? scene.soft.J4 : this.noSoft); if (scene.soft) gl.uniform4fv(u.uSN, scene.soft.N4); }
     gl.uniform2f(u.uHand, scene.hand[0], scene.hand[1]);
+    if (u.uPr) { const c = scene.touch; gl.uniform1i(u.uPn, c ? c.n : 0); if (c) gl.uniform4fv(u.uPr, c.P); gl.uniform4fv(u.uCa, scene.caps || new Float32Array(80)); gl.uniform1iv(u.uCm, E3.CT.MASK); gl.uniform1f(u.uFy, scene.floor === false ? -1e6 : scene.floorY || 0); }
     gl.uniform3fv(u.uA, scene.act);
     if (u.uSkin) {
       gl.uniform3fv(u.uSkin, scene.skin || this.skin); gl.uniform3fv(u.uCp, scene.cp); gl.uniform3fv(u.uCs, scene.cs); gl.uniform3fv(u.uCt, scene.ct);
@@ -2290,7 +2465,7 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
     for (let i = 0; i < nv * 4; i++) { bj[i] = bj8[i]; bw[i] = bw8[i] / 255; mu[i] = (i & 1) ? mu8[i] / 255 : mu8[i]; }
     for (let i = 0; i < nv * 2; i++) uv[i] = uv16[i] / 65535;
     if (E3.SK && E3.SK.toeSplit) E3.SK.toeSplit(pos, bj, bw, nv, 1);
-    return { pos, nor, bj, bw, mu, gr: Float32Array.from(gr8), pt: Float32Array.from(pt8), uv, idx, count: ni };
+    return { core: E3.CT.cores(pos, bj, bw, nv, 1), pos, nor, bj, bw, mu, gr: Float32Array.from(gr8), pt: Float32Array.from(pt8), uv, idx, count: ni };
   }
   function loadTex(url) {
     return get(url).then((r) => r.blob()).then((b) => new Promise((ok, no) => { const im = new Image(), u = URL.createObjectURL(b); im.onload = () => { const end = () => { setTimeout(() => URL.revokeObjectURL(u), 60000); ok(im); }; im.decode ? im.decode().then(end, end) : end(); }; im.onerror = () => no(new Error('Brak tekstury postaci')); im.src = u; }));
@@ -2413,7 +2588,7 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
       for (const s of [-1, 1]) {
         G3.cylAB(g, [s * 30, 7, 0], [s * 30, 0, 0], 1.4, C.chrome, 12); G3.sphAt(g, [s * 30, 7, 0], 1.5, C.chrome);
         G3.cylAB(g, [s * 30, 0, -8], [s * 30, 0, 8], 1.2, C.chrome, 12);
-        G3.cylAB(g, [s * 24, 0, -7], [s * 24, 0, 7], 1.9, C.rubber, 14, 0.6);
+        G3.cylAB(g, [s * 24, 0, -7], [s * 24, 0, 7], 1.5, C.rubber, 14, 0.6);
         G3.cylAB(g, [s * 24, 0, -8], [s * 30, 0, -8], 1.2, C.chrome, 10); G3.cylAB(g, [s * 24, 0, 8], [s * 30, 0, 8], 1.2, C.chrome, 10);
       }
       G3.sphAt(g, [0, 9, 0], 2.2, C.steel);
@@ -2586,7 +2761,7 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
       const br = Math.sin(6.2831853 * t * Math.max(1, Math.round(clip.dur / 3.4)) / clip.dur), C = f.p.C || [0, 0, 0], q = f.p.sc || [0, 0];
       f.p = Object.assign({}, f.p, { C: [C[0] - 0.7 * br, C[1] || 0, C[2] || 0], sc: [(q[0] || 0) + 0.5 * br, q[1] || 0] });
     }
-    const sol = SK.solve(f.p);
+    let sol = SK.solve(f.p);
     out = out || {};
     out.bpts = null; out.sol = sol; out.cue = f.cue; out.ph = f.ph; out.k = f.k; out.ef = f.ef;
     out.bones = SK.skinMats(sol, out.bones);
@@ -2594,7 +2769,7 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
     out.soft = SK.softPlanes(sol, out.soft && out.soft.J4, out.soft && out.soft.N4);
     out.hand = [sol.hand.L && sol.hand.L.style === 'fist' ? 0 : 1, sol.hand.R && sol.hand.R.style === 'fist' ? 0 : 1];
     out.act = clip.act;
-    const items = [];
+    const build = (sol) => { const items = []; out.bpts = null; out.cableLen = 0;
     for (const g of spec.gear || []) {
       const mesh = propMesh(R, g.m, g.o);
       const m = M.qts(Q.mul(Q.axis([0, 1, 0], g.yaw || 0), Q.axis([1, 0, 0], g.pitch || 0)), g.at || [0, 0, 0], 1);
@@ -2672,7 +2847,10 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
         items.push({ mesh: R.unitSph, m: M.qts(Q.id(), a, (p.r || 2.2) * 1.6), tint: [0.5, 0.52, 0.56, 1] });
       }
     }
-    out.items = items;
+    return items; };
+    let items = build(sol);
+    if (E3.CT) { const P2 = E3.CT.snapGrip(items, sol, f.p); if (P2) { f.p = P2; sol = out.sol = SK.solve(P2); out.bones = SK.skinMats(sol, out.bones); out.dq = SK.skinDQ(sol, out.dq); out.soft = SK.softPlanes(sol, out.soft.J4, out.soft.N4); items = build(sol); } }
+    out.items = items; if (E3.CT) out.touch = E3.CT.prims(items, sol, out.touch && out.touch.P); if (E3.CT) out.caps = E3.CT.caps(sol, out.caps);
     return out;
   }
   // granice sceny: próbkowanie klatek
