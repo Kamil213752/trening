@@ -108,7 +108,8 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
     io: (t) => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2,
     s: (t) => t * t * (3 - 2 * t),
     sine: (t) => 0.5 - 0.5 * Math.cos(Math.PI * t),
-    lin: (t) => t
+    lin: (t) => t,
+    mj: (t) => t * t * t * (10 - 15 * t + 6 * t * t) // najmniejsze szarpnięcie: tak porusza się człowiek
   };
   const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -179,6 +180,13 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
     const W = V.add(S, V.mul(u, d));
     return { E, W, u, v };
   }
+  // łagodne dojście do wyprostu: staw nie "strzela", a brakujące 1-3 cm daje wysunięcie barku (biodra) w stronę celu
+  function reach(S, T, a, b) {
+    const L = a + b, d = V.dist(S, T), k = L > 70 ? 0.992 : 0.985, ds = k * L, w = (0.9985 - k) * L; // nogi (dłuższe) prostują się pełniej niż ręce
+    if (d <= ds) return S;
+    const miss = d - (ds + w * (1 - Math.exp(-(d - ds) / w))); return V.add(S, V.mul(V.norm(V.sub(T, S)), 3 * Math.tanh(miss / 3)));
+  }
+  const ik2s = (S, T, a, b, pole, fb) => { if (E3.SK && E3.SK.HARD) return Object.assign(ik2(S, T, a, b, pole, fb), { S }); const S2 = reach(S, T, a, b), d = V.dist(S2, T), L = a + b, k = L > 70 ? 0.992 : 0.985, ds = k * L, w = (0.9985 - k) * L; return Object.assign(ik2(S2, d <= ds ? T : V.add(S2, V.mul(V.norm(V.sub(T, S2)), ds + w * (1 - Math.exp(-(d - ds) / w)))), a, b, pole, fb), { S: S2 }); };
   // obroty kości kończyny z pozycji stawów
   function limbRot(L, S, E, W, u, v) {
     const h = V.norm(V.cross(u, v));
@@ -275,13 +283,14 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
       gp = relv(pose, out, s.rel, s.g, true).slice(); if (s.fl != null) gp[1] = s.fl;
       style = s.h || 'fist';
       W = V.sub(gp, V.mul(V.norm(V.sub(gp, S)), 8.0));
-      for (let it = 0; it < 3; it++) {
-        const r = ik2(S, W, L.a, L.b, pole, defPole);
-        setArm(k, L, out, S, r.E, r.W, r.u, r.v);
+      let best = 1e9, bW = W, step = 1, d = [0, 0, 0]; // dojście pięścią do uchwytu: krok maleje, gdy błąd rośnie (pewna zbieżność przy prostej i mocno zgiętej ręce)
+      for (let it = 0; it < 14; it++) {
+        const r = ik2s(S, W, L.a, L.b, pole, defPole);
+        setArm(k, L, out, r.S, r.E, r.W, r.u, r.v);
         finishHand(k, s, out, pose, style, gp, chestL, restN);
-        const h = out.hand[k[1]];
-        const c = V.add(V.add(r.W, V.mul(h.F, GRIP_F)), V.mul(h.N, GRIP_N));
-        W = V.sub(W, V.sub(c, gp));
+        const h = out.hand[k[1]], c = V.add(V.add(r.W, V.mul(h.F, GRIP_F)), V.mul(h.N, GRIP_N)), e = V.sub(c, gp), l = V.len(e);
+        if (l < best) { best = l; bW = W; d = e; if (l < 0.03) break; } else step *= 0.5;
+        if (it === 12) { step = 0; } W = V.sub(bW, V.mul(d, step));
       }
       return;
     } else if (s.w) { W = relv(pose, out, s.rel, s.w, true).slice(); if (s.fl != null) W[1] = s.fl; style = s.h || 'flat'; }
@@ -291,19 +300,20 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
       const E = V.add(S, V.mul(d, L.a)); W = V.add(E, V.mul(fd, L.b));
       const u = V.norm(V.sub(W, S));
       const pp = s.pole ? pole : swingPole(L, u, G[IX.chest]);
-      const v = bendDir(V.perp(V.sub(E, S), u), V.perp(pp, u), L.a);
-      setArm(k, L, out, S, E, W, u, v);
+      let v = bendDir(V.perp(V.sub(E, S), u), V.perp(pp, u), L.a), E2 = E;
+      if (s.sw) { const q = Q.axis(u, s.sw * side); v = Q.rot(q, v); E2 = V.add(S, Q.rot(q, V.sub(E, S))); }
+      setArm(k, L, out, S, E2, W, u, v);
       style = s.h || 'flat';
       finishHand(k, s, out, pose, style, null, chestL, restN);
       return;
     }
-    const r = ik2(S, W, L.a, L.b, pole, defPole);
-    setArm(k, L, out, S, r.E, r.W, r.u, r.v);
+    const r = ik2s(S, W, L.a, L.b, pole, defPole);
+    setArm(k, L, out, r.S, r.E, r.W, r.u, r.v);
     finishHand(k, s, out, pose, style, gp, chestL, restN, F, N);
   }
   function setArm(k, L, out, S, E, W, u, v) {
     const lr = limbRot(L, S, E, W, u, v);
-    out.G[L.r] = lr.ru; out.G[L.m] = lr.rl; out.P[L.m] = E; out.P[L.e] = W; (out.hinge = out.hinge || {})[k] = lr.h;
+    out.G[L.r] = lr.ru; out.G[L.m] = lr.rl; out.P[L.r] = S; out.P[L.m] = E; out.P[L.e] = W; (out.hinge = out.hinge || {})[k] = lr.h;
   }
   // anatomiczny zakres skrętu przedramienia (pronacja/supinacja względem zawiasu łokcia): miękkie ograniczenie,
   // aktywne tylko przy zgiętym łokciu (przy prostym ręka obraca się cała w barku)
@@ -316,7 +326,7 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
     if (!(V.len(Nneu) > 0.5)) return N;
     const g = Math.atan2(V.dot(N, Npro), V.dot(N, Nneu)) * 180 / Math.PI, ag = Math.abs(g); if (ag <= TW0) return N;
     const gl = Math.sign(g) * (TW0 + (TWL - TW0) * Math.tanh((ag - TW0) / (TWL - TW0)));
-    const w = bend >= 42 ? 1 : ((bend - 18) / 24) ** 2 * (3 - 2 * (bend - 18) / 24);
+    const wf = Math.max(0, Math.min(1, (179 - ag) / 9)), w = (bend >= 42 ? 1 : ((bend - 18) / 24) ** 2 * (3 - 2 * (bend - 18) / 24)) * wf * wf * (3 - 2 * wf); // przy obrocie bliskim 180° znak jest niejednoznaczny: bez ograniczenia zamiast przeskoku
     const gg = (g + (gl - g) * w) * Math.PI / 180;
     return V.norm(V.add(V.mul(Nneu, Math.cos(gg)), V.mul(Npro, Math.sin(gg))));
   }
@@ -386,10 +396,10 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
       const sd = V.norm(relv(pose, out, s.rel, s.sd || s.d || [0, -1, 0]));
       const E = V.add(S, V.mul(d, L.a)); A = V.add(E, V.mul(sd, L.b));
       const u = V.norm(V.sub(A, S)); const pp = s.pole ? pole : swingPole(L, u, G[0]);
-      fkPole = bendDir(V.perp(V.sub(E, S), u), V.perp(pp, u), L.a);
+      fkPole = bendDir(V.perp(V.sub(E, S), u), V.perp(pp, u), L.a); if (s.sw) fkPole = Q.rot(Q.axis(u, s.sw * side), fkPole);
     }
-    const r = ik2(S, A, L.a, L.b, fkPole || pole, defPole);
-    const lr = limbRot(L, S, r.E, r.W, r.u, r.v);
+    const r = fkPole ? ik2(S, A, L.a, L.b, fkPole, defPole) : ik2s(S, A, L.a, L.b, pole, defPole);
+    if (r.S) P[L.r] = r.S; const lr = limbRot(L, r.S || S, r.E, r.W, r.u, r.v);
     G[L.r] = lr.ru; G[L.m] = lr.rl; P[L.m] = r.E; P[L.e] = r.W;
     if (s.fq) { const q = s.fq, l = Math.hypot(q[0], q[1], q[2], q[3]) || 1; Rf = [q[0] / l, q[1] / l, q[2] / l, q[3] / l]; }
     if (!Rf) {
@@ -924,30 +934,39 @@ var E3 = (typeof window !== 'undefined' ? (window.E3 = window.E3 || {}) : (globa
     const d = hi * Math.hypot(b[0] - p[0], b[1] - p[1], b[2] - p[2]); const s = hi * Math.min(1, 4 / Math.max(d, 1e-3)); for (let k = 0; k < 3; k++) p[k] += (b[k] - p[k]) * s; return d; }
   // --- chwyt: pięść układa się na najbliższym uchwycie (oś dłoni = oś uchwytu, środek chwytu na osi); płynnie zanika z odległością
   const sm = (a, b, x) => { x = Math.max(0, Math.min(1, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
-  function snapGrip(items, sol, p) {
+  // dla każdej części sprzętu w pobliżu pięści: odległość, przechył, siła dociągnięcia
+  function gripCand(it, q, h) {
+    if (q.kind !== 'cyl') return null; const w = world(q, it.m); if (w.h[0] > 2.7 || w.h[1] < 3.4) return null;
+    const A = w.ax[1], d = V.sub(h.c, w.c), a = V.dot(d, A), over = Math.max(0, Math.abs(a) - w.h[1] + 3), e = V.sub(d, V.mul(A, Math.max(-w.h[1], Math.min(w.h[1], a)))), r = V.len(V.sub(d, V.mul(A, a)));
+    const tilt = Math.asin(Math.min(1, Math.abs(V.dot(A, h.F)))) * 57.3, k = (1 - sm(4.6, 6.6, V.len(e))) * (1 - sm(50, 68, tilt));
+    return { cost: r + tilt * 0.05 + over, k, A, a, r, w, c: V.sub(h.c, V.sub(d, V.mul(A, Math.max(-w.h[1] + 3, Math.min(w.h[1] - 3, a))))), w0: w.c };
+  }
+  const gripItem = (it) => !(it.mesh.unit || (it.prop && (it.prop.hand || it.prop.j)));
+  // jeden uchwyt na całe ćwiczenie (wybór w każdej klatce osobno dawał przeskoki dłoni między rurkami)
+  function pickGrip(samples) {
+    const out = {};
+    for (const s of ['L', 'R']) { const T = new Map(); let n = 0;
+      for (const { items, sol } of samples) { const h = sol.hand[s]; if (!h || h.style !== 'fist') continue; n++;
+        items.forEach((it, i) => { if (gripItem(it)) partsOf(it.mesh).forEach((q, j) => { const g = gripCand(it, q, h); if (!g || g.k <= 0) return; const key = i + ':' + j, o = T.get(key) || { i, j, s: 0, n: 0, x: 0, y: 0 }; o.s += g.cost; o.n++; o.x += V.dot(g.A, h.B);
+          const up = [s === 'L' ? -0.5 : 0.5, 1, 0.3]; o.y += V.dot(g.A, up) * (Math.sign(V.dot(h.B, up)) || 1); T.set(key, o); }); }); }
+      let best = null; for (const o of T.values()) { o.c = (o.s + (n - o.n) * 9) / n; if (!best || o.c < best.c) best = o; }
+      if (best) { const x = best.x / best.n; best.sg = Math.abs(x) < 0.45 ? (best.y < 0 ? -1 : 1) : x < 0 ? -1 : 1; out[s] = best; } }
+    return out;
+  }
+  function snapGrip(items, sol, p, pick) {
     const S = {}, GR = E3.SK.GRIP;
-    for (const s of ['L', 'R']) {
-      const h = sol.hand[s]; if (!h || h.style !== 'fist') continue; let best = null;
-      for (const it of items) { if (it.mesh.unit || (it.prop && (it.prop.hand || it.prop.j))) continue;
-        for (const q of partsOf(it.mesh)) { if (q.kind !== 'cyl') continue; const w = world(q, it.m); if (w.h[0] > 2.7 || w.h[1] < 3.4) continue;
-          const A = w.ax[1], d = V.sub(h.c, w.c), a = V.dot(d, A), over = Math.max(0, Math.abs(a) - w.h[1] + 3), e = V.sub(d, V.mul(A, Math.max(-w.h[1], Math.min(w.h[1], a)))), r = V.len(V.sub(d, V.mul(A, a)));
-          const tilt = Math.asin(Math.min(1, Math.abs(V.dot(A, h.F)))) * 57.3, k = (1 - sm(4.6, 6.6, V.len(e))) * (1 - sm(50, 68, tilt)); if (k <= 0) continue;
-          const cost = r + tilt * 0.05 + over; if (!best || cost < best.cost) best = { cost, k, A, a, r, w, c: V.sub(h.c, V.sub(d, V.mul(A, Math.max(-w.h[1] + 3, Math.min(w.h[1] - 3, a))))), w0: w.c }; } }
-      if (best) S[s] = best;
-    }
-    if (S.L && S.R && V.dist(S.L.w0, S.R.w0) < 0.01 && Math.abs(S.L.a - S.R.a) < 8) return null; // obie dłonie na jednym krótkim trzonku
+    for (const s in pick) { const h = sol.hand[s], b = pick[s], it = items[b.i]; if (!h || h.style !== 'fist' || !it || it.mesh.unit) continue; const q = partsOf(it.mesh)[b.j], g = q && gripCand(it, q, h); if (g && g.k > 0) { g.sg = b.sg; S[s] = g; } }
+    if (S.L && S.R && V.dist(S.L.w0, S.R.w0) < 0.01) { const f = sm(5, 11, Math.abs(S.L.a - S.R.a)); if (f <= 0) return null; S.L.k *= f; S.R.k *= f; } // obie dłonie na jednym krótkim trzonku
     let P2 = null;
-    for (const s in S) { const b = S[s], h = sol.hand[s]; let A = b.A; const x = V.dot(A, h.B); if (x < 0) A = V.mul(A, -1);
-      if (Math.abs(x) < 0.45) { // uchwyt niemal prostopadły do dłoni: obrót przedramienia tak, by kciuk był u góry albo do środka
-        const up = [s === 'L' ? -0.5 : 0.5, 1, 0.3], F = h.F, t = V.dot(V.cross(h.N, F), h.B) > 0 ? 1 : -1; void F; void t; if (V.dot(A, up) * Math.sign(V.dot(h.B, up) || 1) < 0) A = V.mul(A, -1); }
-      const ang = Math.acos(Math.max(-1, Math.min(1, V.dot(h.B, A)))); const dc = V.len(V.sub(b.c, h.c)); if (ang < 0.02 && dc < 0.1) continue;
+    for (const s in S) { const b = S[s], h = sol.hand[s]; const A = V.mul(b.A, b.sg);
+      const ang = Math.acos(Math.max(-1, Math.min(1, V.dot(h.B, A))));
       let ax = V.cross(h.B, A); ax = V.len(ax) > 1e-4 ? V.norm(ax) : h.F; const q = E3.Q.axis(ax, ang * 57.29578 * b.k), F = E3.Q.rot(q, h.F), N = E3.Q.rot(q, h.N), c = V.lerp(h.c, b.c, b.k);
       const L = 'a' + s, lim = E3.SK.LIMB[L], Sh = sol.P[lim.r], El = sol.P[lim.m], W = V.sub(c, V.add(V.mul(F, GR[0]), V.mul(N, GR[1]))), u = V.norm(V.sub(sol.P[lim.e], Sh)); let v = V.perp(V.sub(El, Sh), u);
       if (V.len(v) < 0.22 * lim.a && sol.hinge && sol.hinge[L]) v = V.cross(sol.hinge[L], u); v = V.len(v) > 1e-6 ? V.norm(v) : [0, 0, -1];
       P2 = P2 || Object.assign({}, p); P2[L] = { w: W, pole: v, hf: F, hn: N, h: 'fist', rel: 'w' }; }
     return P2;
   }
-  E3.CT = { snapGrip, NC, MASK, CAP, caps, pushCap, NP, part, moved, partsOf, world, prims, core, cores, pushOne, dist, MARG, MAXP };
+  E3.CT = { pickGrip, snapGrip, NC, MASK, CAP, caps, pushCap, NP, part, moved, partsOf, world, prims, core, cores, pushOne, dist, MARG, MAXP };
 })();
 
 ;
@@ -2502,21 +2521,29 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
     return o;
   }
   // interpolacja Catmull-Rom po wartościach liczbowych (p0..p3), u w [0,1]
+  // RA, RB: czas odcinka poprzedniego i następnego względem bieżącego (bez tego prędkość skacze w punktach pośrednich)
+  let RA = 1, RB = 1, Z0 = false, Z3 = false;
+  const dotN = (a, b) => { let d = 0; for (let i = 0; i < a.length; i++) d += a[i] * b[i]; return d; };
+  function arc(a, b, t) { let d = dotN(a, b); if (a.length === 4 && d < 0) { b = b.map((x) => -x); d = -d; } const th = Math.acos(Math.max(-1, Math.min(1, d))); let r;
+    if (th < 1e-3) r = a.map((x, i) => x + (b[i] - x) * t);
+    else { if (th > 3.1) { const k = Math.abs(a[1]) < 0.9 ? 1 : 0; b = b.map((x, i) => x + (i === k ? 0.05 : 0)); } const s = Math.sin(th) || 1e-6, w1 = Math.sin((1 - t) * th) / s, w2 = Math.sin(t * th) / s; r = a.map((x, i) => x * w1 + b[i] * w2); }
+    const l = Math.hypot(...r) || 1; return r.map((x) => x / l); }
   function cr(p0, p1, p2, p3, u, key) {
     if (isNum(p1)) {
       const a = isNum(p0) ? p0 : p1, d = isNum(p3) ? p3 : p2, b = isNum(p2) ? p2 : p1;
+      if (RA !== 1 || RB !== 1 || Z0 || Z3) { // Z0/Z3: podparta stopa lub dłoń (ta sama wartość w dwóch kolejnych pozach) stoi nieruchomo, bez ślizgania i przestrzału
+        if ((Z0 || Z3) && Math.abs(b - p1) < 1e-6) return p1;
+        const m1 = Z0 && Math.abs(p1 - a) < 1e-6 ? 0 : ((p1 - a) / RA + (b - p1) * RA) / (1 + RA), m2 = Z3 && Math.abs(d - b) < 1e-6 ? 0 : ((b - p1) * RB + (d - b) / RB) / (1 + RB), w2 = u * u, w3 = w2 * u; return p1 * (2 * w3 - 3 * w2 + 1) + m1 * (w3 - 2 * w2 + u) + b * (3 * w2 - 2 * w3) + m2 * (w3 - w2); }
       const u2 = u * u, u3 = u2 * u;
       return 0.5 * ((2 * p1) + (-a + b) * u + (2 * a - 5 * p1 + 4 * b - d) * u2 + (-a + 3 * p1 - 3 * b + d) * u3);
     }
     if (isVec(p1)) {
       // kierunki i kwaterniony: przy dużym kącie interpolacja po łuku (stała prędkość kątowa, bez "przeskoku" przez zero)
       if (DIRK[key] && isVec(p2) && p2.length === p1.length) {
-        const la = Math.hypot(...p1), lb = Math.hypot(...p2);
-        if (la > 1e-6 && lb > 1e-6) {
-          const A = p1.map((x) => x / la); let B = p2.map((x) => x / lb); let dot = 0; for (let i = 0; i < A.length; i++) dot += A[i] * B[i];
-          if (A.length === 4 && dot < 0) { B = B.map((x) => -x); dot = -dot; }
-          const th = Math.acos(Math.max(-1, Math.min(1, dot)));
-          if (th > 0.35 && th < 3.05) { const s = Math.sin(th), w1 = Math.sin((1 - u) * th) / s, w2 = Math.sin(u * th) / s; return A.map((x, i) => x * w1 + B[i] * w2); }
+        const nz = (x) => { const l = Math.hypot(...x); return l > 1e-6 ? x.map((y) => y / l) : null; }, A = nz(p1), B = nz(p2);
+        if (A && B && Math.acos(Math.max(-1, Math.min(1, dotN(A, B)))) > 0.2) { // Catmull-Rom po łuku: ciągła prędkość kątowa także w punktach pośrednich
+          const Z = isVec(p0) && p0.length === A.length ? nz(p0) || A : A, W = isVec(p3) && p3.length === A.length ? nz(p3) || B : B;
+          const a1 = arc(Z, A, (u + RA) / RA), a2 = arc(A, B, u), a3 = arc(B, W, (u - 1) / RB); return arc(arc(a1, a2, (u + RA) / (1 + RA)), arc(a2, a3, u / (1 + RB)), u);
         }
       }
       if (DIRK[key] && p1.length === 4) { // kwaterniony: wszystkie punkty kontrolne na tej samej półsferze co p1 (q i -q to ten sam obrót)
@@ -2731,21 +2758,33 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
       T += hold + D;
     }
     const clip = { spec, keys, moves, dur: Math.max(0.001, T), act: actArray(mus) };
+    // wygładzony tor łokci i kolan (e3d/smooth.js): dodatkowy obrót zgięcia wokół osi bark-dłoń / biodro-stopa
+    const trk = spec.trk;
     clip.pose = function (t) {
+      const f = clip.pose0(t); if (!trk) return f;
+      const x = (((t % clip.dur) + clip.dur) % clip.dur) / clip.dur, p = Object.assign({}, f.p);
+      for (const L in trk) { const a = trk[L], n = a.length, y = x * n, i = Math.floor(y), u = y - i, g = (k) => a[(i + k + n) % n], c0 = g(-1), c1 = g(0), c2 = g(1), c3 = g(2);
+        const v = 0.5 * (2 * c1 + (c2 - c0) * u + (2 * c0 - 5 * c1 + 4 * c2 - c3) * u * u + (3 * c1 - c0 - 3 * c2 + c3) * u * u * u); if (p[L]) p[L] = Object.assign({}, p[L], { sw: (p[L].sw || 0) + v }); }
+      f.p = p; return f;
+    };
+    clip.pose0 = function (t) {
       t = ((t % clip.dur) + clip.dur) % clip.dur;
       for (const mv of moves) {
         if (t < mv.t0 + mv.hold + mv.D || mv === moves[moves.length - 1]) {
           const lt = t - mv.t0;
           if (lt <= mv.hold || mv.D <= 0) return { p: keys[mv.a].P, cue: keys[mv.a].hc || keys[mv.a].c, ph: 'hold', k: mv.a, u: 0, ef: keys[mv.a].ef || 0 };
-          const fe = E3.ease[mv.ez] || E3.ease.io;
+          const fe = mv.ez === 'io' ? E3.ease.mj : E3.ease[mv.ez] || E3.ease.mj;
           let u = fe(Math.min(1, (lt - mv.hold) / mv.D));
           // pozycja na łamanej punktów wg czasów
           let acc = 0, si = 0; const fr = mv.durs.map((d) => d / mv.D);
           while (si < fr.length - 1 && u > acc + fr[si]) { acc += fr[si]; si++; }
           const lu = fr[si] > 0 ? Math.min(1, (u - acc) / fr[si]) : 1;
           const P = mv.pts; const i1 = P[si], i2 = P[si + 1];
-          const i0 = si > 0 ? P[si - 1] : i1, i3 = si + 2 < P.length ? P[si + 2] : i2;
-          const p = cr(keys[i0].P, keys[i1].P, keys[i2].P, keys[i3].P, lu);
+          let i0 = si > 0 ? P[si - 1] : i1, i3 = si + 2 < P.length ? P[si + 2] : i2, ra = si > 0 ? fr[si - 1] / fr[si] : 1, rb = si + 2 < P.length ? fr[si + 1] / fr[si] : 1;
+          if (mv.ez === 'lin') { const m = moves.indexOf(mv), pv = moves[(m - 1 + moves.length) % moves.length], nx = moves[(m + 1) % moves.length], d = mv.durs[si]; // ruch cykliczny (bieg, rower): bez zatrzymań prędkość jest ciągła
+            if (si === 0 && pv.ez === 'lin' && !mv.hold && pv.durs.length) { i0 = pv.pts[pv.pts.length - 2]; ra = pv.durs[pv.durs.length - 1] / d; } if (si === P.length - 2 && nx.ez === 'lin' && !nx.hold && nx.durs.length) { i3 = nx.pts[1]; rb = nx.durs[0] / d; } }
+          RA = ra; RB = rb; Z0 = i0 !== i1; Z3 = i3 !== i2;
+          let p = cr(keys[i0].P, keys[i1].P, keys[i2].P, keys[i3].P, lu); RA = RB = 1; Z0 = Z3 = false;
           const ef0 = keys[mv.a].ef || 0, ef1 = keys[mv.b].ef || 0;
           return { p, cue: keys[mv.b].c, ph: 'move', k: mv.b, u, ef: ef0 + (ef1 - ef0) * u };
         }
@@ -2755,7 +2794,7 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
     return clip;
   }
   // zbudowanie sceny dla renderera w chwili t
-  function frame(R, clip, t, out) {
+  function frame(R, clip, t, out, raw) {
     const spec = clip.spec, f = clip.pose(t);
     if (clip.dur > 2.2 && f.p) { // spokojny oddech: klatka i barki unoszą się minimalnie, dłonie zostają na sprzęcie
       const br = Math.sin(6.2831853 * t * Math.max(1, Math.round(clip.dur / 3.4)) / clip.dur), C = f.p.C || [0, 0, 0], q = f.p.sc || [0, 0];
@@ -2849,7 +2888,9 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
     }
     return items; };
     let items = build(sol);
-    if (E3.CT) { const P2 = E3.CT.snapGrip(items, sol, f.p); if (P2) { f.p = P2; sol = out.sol = SK.solve(P2); out.bones = SK.skinMats(sol, out.bones); out.dq = SK.skinDQ(sol, out.dq); out.soft = SK.softPlanes(sol, out.soft.J4, out.soft.N4); items = build(sol); } }
+    if (raw) return { items, sol };
+    if (E3.CT && !clip.grip) { const n = 12, l = []; for (let i = 0; i < n; i++) l.push(frame(R, clip, clip.dur * i / n, null, true)); clip.grip = E3.CT.pickGrip(l); }
+    if (E3.CT) { const P2 = E3.CT.snapGrip(items, sol, f.p, clip.grip); if (P2) { f.p = P2; sol = out.sol = SK.solve(P2); out.bones = SK.skinMats(sol, out.bones); out.dq = SK.skinDQ(sol, out.dq); out.soft = SK.softPlanes(sol, out.soft.J4, out.soft.N4); items = build(sol); } }
     out.items = items; if (E3.CT) out.touch = E3.CT.prims(items, sol, out.touch && out.touch.P); if (E3.CT) out.caps = E3.CT.caps(sol, out.caps);
     return out;
   }
