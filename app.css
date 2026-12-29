@@ -588,3 +588,13 @@ html.auon,html.auon body{overflow:hidden}
 /* ===== 7.3: duża baza ćwiczeń ===== */
 .vid.yq{text-decoration:none;color:inherit}.vid.yq .vt{display:grid;place-items:center;background:var(--s3);color:var(--t2)}.vid.yq .vt::after{display:none}.vid.yq .vt .ic{width:22px;height:22px}
 #lib-res .btn.sec2,#simil .btn.sec2{margin-top:10px}#simil .hs{margin:0 -16px 10px}
+
+/* 8.0: szerszy wywiad, prognoza sylwetki, kontrola planu */
+.tst{display:flex;align-items:center;gap:14px;padding:12px 0;border-top:.5px solid var(--ln2)}.tst>div:first-child{flex:1;min-width:0}.tst b{display:block;font-size:15px;font-weight:600}.tst small{display:block;color:var(--t2);font-size:13px;line-height:1.4;margin-top:2px}.tst .chips{flex:none;flex-wrap:nowrap;gap:6px}.tst .chip{min-width:52px;justify-content:center;padding:9px 10px}
+.pmore{margin-top:12px;padding:14px}.pmore b{font-size:15.5px}.pmore small{display:block;color:var(--t2);font-size:13px;font-weight:600;margin:10px 0 6px}
+.mpick{margin:6px 0 14px}.mpick svg{max-height:250px}.mpick .mu.tap{cursor:pointer;fill:#3A4150}.mpick .mu.p{fill:var(--c)}
+.tcard{align-items:center;gap:12px;padding:10px 12px}.tcard .thumb{flex:none}.tcard .dt b{white-space:normal;font-size:14.5px;line-height:1.3}.tseg{margin-top:8px}.tseg button{font-size:13px;height:36px;padding:0 4px}
+.lk{display:grid;grid-template-columns:1fr 1fr;gap:8px}.lk .chip{flex-direction:column;align-items:flex-start;justify-content:center;padding:10px 13px;gap:2px;display:flex}.lk b{font-size:15px}.lk small{font-size:12px;font-weight:500;color:var(--t2);line-height:1.3}.lk .chip.on small{color:rgba(255,255,255,.85)}
+.gv{position:relative;top:0}.gv .avv{height:min(40vh,340px)}#w-twv{white-space:nowrap}.wi .wt+.opt{margin-top:14px}.gsl{margin-top:6px}.gsl span{flex:0 0 118px;font-weight:700}.gseg{margin:2px 0 4px}
+.gc{display:block;width:100%;margin-top:14px;overflow:visible}.gc polygon{fill:color-mix(in srgb,var(--acc) 20%,transparent)}.gc polyline{fill:none;stroke:var(--acc);stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}.gc circle{fill:#fff;stroke:var(--acc);stroke-width:3}.gc-t{stroke:var(--ok);stroke-width:1.5;stroke-dasharray:4 4}
+.wses ul.aud{padding:2px 14px 12px}.aud li{justify-content:flex-start;align-items:flex-start}.aud .ic{width:18px;height:18px;color:var(--ok);flex:none;margin-top:1px}.mvb{padding:4px 14px 14px}.mvb .foot{margin:10px 0 0}

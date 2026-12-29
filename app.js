@@ -411,7 +411,7 @@ function applyPlan() {
 const baseKind = (sid) => (P.ses[sid] && P.ses[sid].kind === 'home' ? 'home' : 'gym');
 const placeOf = (sid, ds) => (S.loc && S.loc[(ds || TODAY) + '|' + sid]) || baseKind(sid);
 const canPlace = (sid) => GYM.includes(sid);
-function twinOf(sid) { const k = sid + '|' + baseKind(sid); if (!(k in twins)) { const a = normAns(S.plan ? S.plan.ans : { sex: S.prof.sex || 'm', age: S.prof.a || 25, h: num(S.prof.h) || 175, w: latestBody('w') || 75, goal: S.prof.goal || 'masa', lvl: S.prof.lvl || 'mid', days: [1, 2, 4, 6], min: num(S.prof.max) || 75, kit: S.prof.kit || [], posture: ['lord'], seed: 7 }); const t = twinSes(sid, a, baseKind(sid) !== 'home'); if (t) Object.assign(P.slots, t.slots); twins[k] = t ? t.ses : null; } return twins[k]; }
+function twinOf(sid) { const k = sid + '|' + baseKind(sid); if (!(k in twins)) { const a = normAns(S.plan ? S.plan.ans : { sex: S.prof.sex || 'm', age: S.prof.a || 25, h: num(S.prof.h) || 175, w: latestBody('w') || 75, goal: S.prof.goal || 'masa', lvl: S.prof.lvl || 'mid', days: [1, 2, 4, 6], min: num(S.prof.max) || 75, kit: S.prof.kit || [], posture: ['lord'], seed: 7 }); a.old = S.plan && S.plan.v >= 2 ? 0 : 1; const t = twinSes(sid, a, baseKind(sid) !== 'home'); if (t) Object.assign(P.slots, t.slots); twins[k] = t ? t.ses : null; } return twins[k]; }
 const sesDef = (sid, ds) => (canPlace(sid) && placeOf(sid, ds) !== baseKind(sid) && twinOf(sid)) || P.ses[sid];
 function setPlace(sid, ds, v) { S.loc = S.loc || {}; if (v === baseKind(sid)) delete S.loc[ds + '|' + sid]; else S.loc[ds + '|' + sid] = v; for (const k in S.loc) if (k.slice(0, 10) < ymd(addD(parseD(TODAY), -400))) delete S.loc[k]; if (S.avoid[ds]) S.avoid[ds].map = {}; save(); }
 function applyVariant() { if (S.plan) return; P.ses.dom = S.prof.abs === 'gym' ? GYMABS : HOME; TT.dom = S.prof.abs === 'gym' ? 'Brzuch na siłowni' : 'Brzuch w domu'; }
@@ -692,19 +692,24 @@ const GYMKIT = new Set(['gym', 'cable', 'db', 'kb', 'bench', 'bar', 'dip', 'bb',
 const kitOk = (e, kit) => e.m && e.m.kit.some((a) => a.every((x) => kit.has(x)));
 const isCompound = (e) => ['hpress', 'ipress', 'vpress', 'hpull', 'vpull', 'squat', 'lunge', 'hinge'].includes(e.m.pat);
 // normalizacja odpowiedzi: braki nie mogą zepsuć planu
+// plany ułożone przed 8.0 nie mają nowych odpowiedzi: dokładam puste, reszta zostaje bez zmian
+const fillAns = (a) => { if (a && !a.cond) { const d = { prioM: [], cond: [], ag: {}, pi: {}, test: {}, eqL: [], reps: 'mix' }; for (const k in d) if (a[k] == null) a[k] = d[k]; } return a; };
 function normAns(a) {
-  a = Object.assign({ sex: 'm', age: 25, h: 175, w: 75, goal: 'masa', lvl: 'start', days: [1, 3, 5], min: 60, place: 'gym', homeDays: [], kit: [], pain: [], pnow: [], posture: [], prio: [], less: [], like: [], ban: [], hate: [], pace: 'mid', sleep: 'mid', stress: 'mid', job: 'sit', act: 'low', swim: 0, seed: 1 }, a || {});
+  a = Object.assign({ sex: 'm', age: 25, h: 175, w: 75, goal: 'masa', lvl: 'start', days: [1, 3, 5], min: 60, place: 'gym', homeDays: [], kit: [], pain: [], pnow: [], posture: [], prio: [], less: [], like: [], ban: [], hate: [], pace: 'mid', sleep: 'mid', stress: 'mid', job: 'sit', act: 'low', swim: 0, seed: 1, prioM: [], cond: [], ag: {}, test: {}, eqL: [], reps: 'mix', look: 'ath', hz: 24, sportD: 0, brk: 0, prot: 'mid' }, a || {});
+  for (const k of ['prioM', 'cond', 'eqL', 'prio', 'less', 'like', 'ban', 'hate', 'pain', 'pnow', 'posture', 'kit', 'homeDays', 'days']) if (!Array.isArray(a[k])) a[k] = []; for (const k of ['ag', 'test']) if (!a[k] || typeof a[k] !== 'object') a[k] = {};
+  a.prioM = a.prioM.filter((m) => MM.includes(m)).slice(0, 3); if (a.prioM.length) { a.prio = [...new Set(a.prioM.map((m) => MGR[m]))]; } a.ag = Object.fromEntries(Object.entries(a.ag).filter(([k]) => a.pain.includes(k) || a.pnow.includes(k))); a.press = a.press || a.cond.includes('htn') ? 1 : 0; a.sportD = clamp(num(a.sportD), 0, 7); if (num(a.brk) >= 8) a.back2 = 1; else if (a.brk) delete a.back2;
   a.age = clamp(Math.round(num(a.age)) || 25, 10, 95); a.days = [...new Set(a.days.map(Number))].filter((d) => d >= 0 && d <= 6).sort((x, y) => (x + 6) % 7 - (y + 6) % 7); if (!a.days.length) a.days = [1, 3, 5]; if (a.days.length > 6) a.days = a.days.slice(0, 6); a.min = clamp(num(a.min) || 60, 20, 120);
   a.homeDays = a.place === 'both' ? a.homeDays.map(Number).filter((d) => a.days.includes(d)) : a.place === 'home' ? a.days.slice() : [];
-  a.youth = a.age < 18; a.senior = a.age >= 60; a.bmi = a.w / (a.h / 100) ** 2; a.gentle = a.youth && a.age < 16 || a.senior || a.pnow.length > 0 || a.bmi >= 35 || !!a.back2;
-  const rec = (a.sleep === 'low' ? 1 : 0) + (a.stress === 'high' ? 1 : 0) + (a.job === 'hard' ? 1 : 0) + (a.senior ? 1 : 0) + (a.goal === 'redukcja' ? 0.5 : 0); a.rec = rec >= 2 ? 2 : rec >= 1 ? 1 : 0;
+  a.youth = a.age < 18; a.senior = a.age >= 60; a.bmi = a.w / (a.h / 100) ** 2; a.gentle = a.youth && a.age < 16 || a.senior || a.pnow.length > 0 || a.bmi >= 35 || !!a.back2 || a.cond.some((x) => ['joint', 'osteo'].includes(x));
+  const rec = (a.sleep === 'low' ? 1 : 0) + (a.stress === 'high' ? 1 : 0) + (a.job === 'hard' ? 1 : 0) + (a.senior ? 1 : 0) + (a.goal === 'redukcja' ? 0.5 : 0) + (a.sportD >= 4 ? 1 : a.sportD >= 2 ? 0.5 : 0); a.rec = rec >= 2 ? 2 : rec >= 1 ? 1 : 0;
   a.less = a.less.filter((x) => !a.prio.includes(x)); return a;
 }
 // czy ćwiczenie pasuje do osoby (bezpieczeństwo jest twardym warunkiem, gust miękkim)
 function exSafe(id, a) {
+  fillAns(a);
   const e = P.ex[id]; if (!e || !e.m) return false; const c = e.m.c;
   if (a.pain.concat(a.pnow).some((x) => c.includes(x))) return false;
-  if (a.ban.includes(id)) return false; const pt = e.m.pat; // przy bólu odczuwanym teraz odpada cały wzorzec, a nie tylko trudne warianty
+  if (exBlock(e, a, id)) return false; if (a.ban.includes(id)) return false; const pt = e.m.pat; // przy bólu odczuwanym teraz odpada cały wzorzec, a nie tylko trudne warianty
   if (a.pnow.includes('knee') && ['squat', 'lunge', 'kext'].includes(pt) || a.pnow.includes('shoulder') && ['vpress', 'ipress', 'side', 'fly'].includes(pt) || a.pnow.includes('back') && ['hinge', 'low', 'cflex'].includes(pt) || a.pnow.includes('elbow') && ['tri', 'bi'].includes(pt) || a.pnow.includes('ankle') && pt === 'calf' || a.pnow.includes('hip') && ['abd', 'lunge', 'hinge'].includes(pt)) return false;
   if (e.m.lv === 3 && (a.lvl !== 'pro' || a.gentle)) return false; if (e.m.lv === 2 && (a.lvl === 'start' || a.gentle)) return false;
   if (c.includes('imp') && (a.bmi >= 30 || a.senior || a.quiet || a.pnow.length || a.pain.some((x) => ['knee', 'ankle', 'hip', 'back'].includes(x)) || a.hate.includes('jump'))) return false;
@@ -715,8 +720,9 @@ function exSafe(id, a) {
 // wide: gdy sprzętu jest mało, zamienniki z całej grupy ruchów (pchanie, ciągnięcie, nogi, brzuch)
 const WIDE = [['hpress', 'vpress', 'ipress', 'tri', 'fly', 'side'], ['hpull', 'vpull', 'rear', 'low', 'trap', 'bi'], ['squat', 'lunge', 'kext', 'hinge', 'kflex', 'glute', 'abd', 'calf'], ['cext', 'cflex', 'crot', 'low']];
 function rolePool(role, a, kit, home, wide) {
+  const mk = rolePool.memo && role + (home ? 'h' : 'g') + (wide || ''); if (mk && rolePool.memo[mk]) return rolePool.memo[mk];
   const R0 = ROLE[role], R = wide ? Object.assign({}, R0, { f: [...new Set(R0.f.concat(WIDE.find((w) => w.includes(role)) || []))] }) : R0, out = [];
-  for (const id in P.ex) { const e = P.ex[id]; if (!e.m || !e.m.pat || !(e.m.b.includes('main') || e.m.b.includes('mob') || e.m.b.includes('pre') || e.m.b.includes('warm')) || !kitOk(e, kit) || !exSafe(id, a)) continue; const i = R.p.indexOf(e.m.pat), j = R.f.indexOf(e.m.pat); if (i < 0 && j < 0) continue;
+  for (const id in P.ex) { const e = P.ex[id]; if (!e.m || !e.m.pat || a.old && P.born[id] || !(e.m.b.includes('main') || e.m.b.includes('mob') || e.m.b.includes('pre') || e.m.b.includes('warm')) || !kitOk(e, kit) || !exSafe(id, a)) continue; const i = R.p.indexOf(e.m.pat), j = R.f.indexOf(e.m.pat); if (i < 0 && j < 0) continue;
     let s = i >= 0 ? 12 - i * 2 : 5 - j * 1.6; const rk = P.rank[id] == null ? 1 : P.rank[id];
     if (!home) { s -= rk * 2.2; if (R0.k !== 'core' && !['glute', 'abd', 'low'].includes(role) && e.t !== 'kg' && e.t !== 'as' && !/pull|chin|dip/.test(id)) s -= 4; s += topOf(id); if (/mata/i.test(e.eq) && R.k !== 'core') s -= 3; } else if (e.t === 'kg') s += 2.5;
     if (a.lvl === 'start' && !home && e.m.kit.some((k) => k.includes('gym') || k.includes('cable'))) s += 1.6; if (a.lvl === 'pro' && e.m.lv === 2) s += 1.2; if (a.lvl === 'mid' && e.m.lv === 2) s -= 0.6;
@@ -725,8 +731,8 @@ function rolePool(role, a, kit, home, wide) {
     if (a.posture.includes('lord') && (e.p.includes('abs') || e.p.includes('glutes'))) s += 0.7; if (a.posture.includes('kyph') && (e.p.includes('delt_r') || e.p.includes('traps'))) s += 0.9;
     if (/^x_/.test(id)) s -= 2.4; // sprawdzone klasyki na pierwszym miejscu, nowe warianty uzupełniają listę
     if (a.like.includes(id)) s += 14; let bad = false; for (const h of a.hate) if (hateRe[h] && hateRe[h](e)) bad = true; if (bad) s -= 9;
-    s += seedRnd(a.seed, id) * 1.6; out.push([s, id, i >= 0 ? 1 : 0]); }
-  return out.sort((x, y) => y[0] - x[0]);
+    s += exTaste(e, a, id) + seedRnd(a.seed, id) * 1.6; out.push([s, id, i >= 0 ? 1 : 0]); }
+  out.sort((x, y) => y[0] - x[0]); if (mk) rolePool.memo[mk] = out; return out;
 }
 // 7 różnych opcji: najlepsza + 6 zamienników o możliwie innym sprzęcie
 // popularność: im bliżej początku listy w stałym programie, tym bardziej typowe ćwiczenie
@@ -744,19 +750,21 @@ function doseGen(id, role, a, idx) { // serie i powtórzenia z celu, poziomu i r
   if (a.rec === 2) n = Math.max(2, n - 1); if (a.prio.some((p) => PRIO[p].includes(role)) && a.rec < 2 && !a.gentle && a.lvl !== 'start') n = Math.min(4, n + 1); if (a.min <= 30) n = Math.min(3, n);
   let rx = o[2];
   if (e.t === 'kg' || e.t === 'as') { rx = { sila: main ? (idx < 2 ? '4–6' : '6–8') : '8–10', masa: main ? (idx < 1 ? '6–8' : '8–10') : '10–15', redukcja: main ? '8–12' : '12–15', zdrowie: main ? '10–12' : '12–15', kondycja: main ? '12–15' : '15–20' }[G] || '8–12';
-    if (a.lvl === 'start' && /^(4–6|6–8)$/.test(rx)) rx = '8–10'; if (a.gentle || a.youth) rx = /^(4–6|6–8|8–10|8–12)$/.test(rx) ? '10–12' : rx; if (R.k === 'core') rx = '10–15'; if (parseRx(rx).lo < 8 && (e.sd || e.m.pat === 'lunge' || /pullover|pullthrough|prayer|landmine|kneel/.test(id) || !isCompound(e))) rx = '8–10'; }
-  else if (e.t === 'time') { const s = parseRx(o[2]).sec || 30; rx = 't' + (o[2][0] === 't' ? Math.round(clamp(s * (a.lvl === 'start' ? 0.75 : a.lvl === 'pro' ? 1.2 : 1), 15, 90) / 5) * 5 : 30); }
+    if (a.reps === 'heavy' && !a.gentle && !a.youth && a.lvl !== 'start') rx = { '8–10': '6–8', '8–12': '6–10', '10–15': '8–12', '12–15': '10–12', '10–12': '8–10', '15–20': '12–15' }[rx] || rx; if (a.reps === 'light' && !(G === 'sila' && main)) rx = { '6–8': '8–12', '8–10': '10–15', '8–12': '10–15', '10–15': '12–20', '12–15': '15–20' }[rx] || rx;
+    if (a.lvl === 'start' && /^(4–6|6–8|6–10)$/.test(rx)) rx = '8–10'; if (a.gentle || a.youth) rx = /^(4–6|6–8|6–10|8–10|8–12)$/.test(rx) ? '10–12' : rx; if (R.k === 'core') rx = '10–15'; if (parseRx(rx).lo < 8 && (e.sd || e.m.pat === 'lunge' || /pullover|pullthrough|prayer|landmine|kneel/.test(id) || !isCompound(e))) rx = '8–10'; }
+  else if (e.t === 'time') { const s = parseRx(o[2]).sec || 30; rx = 't' + (o[2][0] === 't' ? Math.round(clamp(s * (a.lvl === 'start' ? 0.75 : a.lvl === 'pro' ? 1.2 : 1), 15, a.press && !a.old ? 40 : 90) / 5) * 5 : 30); }
   else if (o[2][0] !== 't') { const r = parseRx(o[2]); if (a.lvl === 'start' && r.lo > 8) rx = Math.max(6, r.lo - 2) + '–' + Math.max(8, r.hi - 2); if (a.lvl === 'pro' && r.hi < 20) rx = r.lo + 2 + '–' + (r.hi + 3); }
   return [id, n, rx];
 }
-function restGen(role, a) { const R = ROLE[role], b = { sila: [180, 90, 60], masa: [120, 75, 45], redukcja: [75, 45, 30], zdrowie: [90, 60, 40], kondycja: [60, 40, 30] }[a.goal] || [100, 60, 45]; const x = b[R.k === 'main' ? 0 : R.k === 'acc' ? 1 : 2] * (a.pace === 'fast' ? 0.75 : a.pace === 'slow' ? 1.3 : 1) * (a.senior ? 1.15 : 1); return Math.max(30, Math.round(x / 15) * 15); }
+function restGen(role, a) { const R = ROLE[role], b = { sila: [180, 90, 60], masa: [120, 75, 45], redukcja: a.old ? [75, 45, 30] : [90, 60, 45], zdrowie: [90, 60, 40], kondycja: [60, 40, 30] }[a.goal] || [100, 60, 45]; const x = b[R.k === 'main' ? 0 : R.k === 'acc' ? 1 : 2] * (a.pace === 'fast' ? 0.75 : a.pace === 'slow' ? 1.3 : 1) * (a.senior ? 1.15 : 1); return Math.max(30, Math.round(x / 15) * 15); }
 // rozgrzewka, ruch przygotowujący i rozciąganie: te same zasady, 7 opcji w każdym miejscu
 function prepPool(kind, a, kit, want, home) {
+  const mk = rolePool.memo && '#' + kind + (home ? 'h' : 'g') + want.join(); if (mk && rolePool.memo[mk]) return rolePool.memo[mk];
   const out = []; const slotKind = (id) => P.ex[id].m.b;
-  for (const id in P.ex) { const e = P.ex[id]; if (!e.m || !slotKind(id).includes(kind) || !kitOk(e, kit) || !exSafe(id, a)) continue; let s = 0; const mus = kind === 'post' ? e.st : e.p.concat(e.s, e.st);
+  for (const id in P.ex) { const e = P.ex[id]; if (!e.m || a.old && P.born[id] || !slotKind(id).includes(kind) || !kitOk(e, kit) || !exSafe(id, a)) continue; let s = 0; const mus = kind === 'post' ? e.st : e.p.concat(e.s, e.st);
     want.forEach((m, i) => { if (mus.includes(m)) s += 4 - i * 0.35; }); if (kind === 'post' && !e.st.length) s -= 3; if (home && !e.m.kit.some((k) => !k.length)) s += 0.5; if (!home) s -= (P.rank[id] || 0) * 0.8; if (a.hate.some((h) => hateRe[h] && hateRe[h](e))) s -= 3;
     if (kind === 'post' && a.posture.includes('lord') && e.st.includes('hipflex')) s += 1.5; if (kind !== 'warm' && a.posture.includes('kyph') && (e.st.includes('chest') || e.p.includes('traps'))) s += 1.5; s += seedRnd(a.seed + 7, id) * 1.4; out.push([s, id, e.t]); }
-  return out.sort((x, y) => y[0] - x[0]);
+  out.sort((x, y) => y[0] - x[0]); if (mk) rolePool.memo[mk] = out; return out;
 }
 const CARD = (id) => { const e = P.ex[id]; return e.t === 'cardio' || (e.t === 'time' && parseRx(baseDose(id)[2]).sec >= 120); };
 const GM = { back: ['lats', 'traps', 'erect'], chest: ['chest', 'delt_f'], shoulder: ['delt_s', 'delt_r', 'delt_f'], arms: ['biceps', 'triceps', 'forearm'], abs: ['abs', 'obliq'], legs: ['quads', 'hams', 'glutes', 'hipflex', 'calves', 'adduct'] };
@@ -765,9 +773,9 @@ function buildSes(key, roles, T, a, st, kit, home, slots) {
   const add = (blk, i, ids, dose, rest, x) => { const sl = pre + '_' + blk.slice(0, 2) + i; slots[sl] = Object.assign({ o: ids.map(dose), rest }, x || {}); S0[blk].push(sl); ids.forEach((id) => { st.ses.add(id); st.all.add(id); }); st.def.add(ids[0]); return sl; };
   const groups = [...new Set(roles.map((r) => ROLE[r].g))], want = groups.flatMap((g) => GM[g]);
   const mm = []; let i = 0; const target = roles.length, got = new Set(), FILL = roles.some((r) => ROLE[r].g === 'legs') ? ['lunge', 'glute', 'squat', 'kflex', 'cext', 'abd', 'low', 'cflex', 'hpress', 'rear', 'crot'] : ['rear', 'hpress', 'low', 'cext', 'vpress', 'crot', 'glute', 'cflex', 'hpull', 'lunge'];
-  for (const r of roles.concat(FILL)) { if (got.has(r) || i >= target) continue; const ids = pick7(rolePool(r, a, kit, home), st) || pick7(rolePool(r, a, kit, home, 1), st); if (!ids) { st.miss.push(key + ':' + r); continue; } got.add(r); const main = ROLE[r].k === 'main', sl = add('main', i, ids, (id) => doseGen(id, r, a, i), restGen(r, a), { ramp: main && i < 2 && P.ex[ids[0]].t === 'kg' ? 1 : 0, role: r }); mm.push([sl, r]); i++; }
+  for (const r of roles.concat(FILL, a.old ? [] : Object.keys(ROLE))) { if (got.has(r) || i >= target) continue; const ids = pick7(rolePool(r, a, kit, home), st) || pick7(rolePool(r, a, kit, home, 1), st); if (!ids) { st.miss.push(key + ':' + r); continue; } got.add(r); const main = ROLE[r].k === 'main', sl = add('main', i, ids, (id) => doseGen(id, r, a, i), restGen(r, a), { ramp: main && i < 2 && P.ex[ids[0]].t === 'kg' ? 1 : 0, role: r }); mm.push([sl, r]); i++; }
   // rozgrzewka: 1 ogólna + 1 aktywacja
-  const short = a.min <= 30, W = prepPool('warm', a, kit, want, home), c1 = pick7(W.filter((x) => CARD(x[1])), st) || pick7(W.filter((x) => /cardio|time/.test(x[2])), st); if (c1) add('warm', 0, c1, (id) => { const o = baseDose(id); return [id, 1, CARD(id) ? 't' + (short ? 180 : a.senior ? 420 : 300) : 't60']; }, 0);
+  const short = a.min <= 30, W = prepPool('warm', a, kit, want, home), c1 = pick7(W.filter((x) => CARD(x[1])), st) || pick7(W.filter((x) => /cardio|time/.test(x[2])), st) || (a.old ? null : pick7(W, st) || pick7(prepPool('pre', a, kit, want, home), st)); if (c1) add('warm', 0, c1, (id) => { const o = baseDose(id); return [id, 1, CARD(id) ? 't' + (short ? 180 : a.senior || !a.old && (a.cond.includes('asthma') || a.press) ? 420 : 300) : 't60']; }, 0);
   const c2 = pick7(W.filter((x) => !CARD(x[1])), st); if (c2 && !short) add('warm', 1, c2, baseDose, 20);
   const D1 = prepPool('pre', a, kit, want, home); for (let k = 0; k < (short ? 1 : 2); k++) { const q = pick7(D1, st); if (q) add('pre', k, q, baseDose, 15); }
   const usedM = groups.map((g) => GM[g]); for (let k = 0; k < (short ? 2 : 3); k++) { const w = usedM[k % usedM.length].concat(want), q = pick7(prepPool('post', a, kit, w, home), st); if (q) add('post', k, q, baseDose, 15); }
@@ -785,49 +793,246 @@ function trimSes(S0, slots, lim) { // skracanie od najmniej ważnych: ćwiczenia
   if (over(4) && S0.pre.length > 1) delete slots[S0.pre.pop()]; if (over(4) && S0.post.length > 2) delete slots[S0.post.pop()]; if (over(4) && S0.warm.length) slots[S0.warm[0]].o.forEach((o) => { const x = parseRx(o[2]); if (x.sec > 180) o[2] = 't180'; });
 }
 const LETS = ['A', 'B', 'C', 'D', 'E', 'F'];
-function makePlan(ans) {
-  const a = normAns(ans), n = a.days.length, slots = {}, ses = {}, tpl = {}, why = [], st = { all: new Set(), def: new Set(), ses: new Set(), miss: [] }; const hk = new Set(a.kit), T = SPLIT[Math.min(n, 6)];
-  const maxD = a.lvl === 'start' ? 4 : a.senior || a.gentle ? 4 : 6; if (n > maxD) why.push(['Tempo na start', `Zaznaczono ${n} dni. Dni powyżej ${maxD} są krótsze i lżejsze, żeby ciało zdążyło się zregenerować.`]);
-  st.hold = new Set(); for (const t of T) for (const r of TPLS[t].r.slice(0, 4)) { const L = rolePool(r, a, a.place === 'home' ? hk : GYMKIT, a.place === 'home'), f = L.find((x) => !st.hold.has(x[1])); if (f && ROLE[r].k === 'main') st.hold.add(f[1]); }
-  a.days.forEach((d, i) => {
-    const key = LETS[i], tp = TPLS[T[i]], home = a.homeDays.includes(d), kit = home ? hk : GYMKIT; let roles = tp.r.slice();
-    a.prio.forEach((p, k) => { const L = PRIO[p]; const up = L.filter((r) => roles.includes(r)); if (up.length) { const r = up[0], at = roles.indexOf(r); roles.splice(at, 1); roles.splice(Math.min(at, 1 + k), 0, r); } const extra = L.find((r) => !roles.includes(r)); if (extra && (n <= 3 || p === 'abs' || p === 'arms' || (p === 'legs' || p === 'glutes' ? /^[LF]/.test(T[i]) : !/^L/.test(T[i])))) roles.splice(Math.min(roles.length, 3 + k), 0, extra); });
-    { let core = 0; roles = roles.filter((r) => ROLE[r].k !== 'core' || ++core <= (a.prio.includes('abs') ? 2 : n >= 4 ? 1 : 2)); }
-    a.less.forEach((p) => { let seen = 0; const keep = /^L/.test(T[i]) && p === 'legs' ? 3 : 1; roles = roles.filter((r) => (p === 'glutes' ? ['glute', 'abd'].includes(r) : ROLE[r].g === p) ? seen++ < keep : true); });
-    if (a.less.includes('legs') && /^L/.test(T[i])) { const add = a.prio.filter((p) => p !== 'legs' && p !== 'glutes').flatMap((p) => PRIO[p]).concat(['cflex', 'side', 'bi', 'tri']); for (const r of add) if (roles.length < 7 && !roles.includes(r)) roles.push(r); }
-    if (a.posture.includes('kyph') && !roles.includes('rear') && !/^L/.test(T[i])) roles.splice(3, 0, 'rear'); if (a.goal === 'zdrowie' && !roles.some((r) => ROLE[r].k === 'core')) roles.push('cext');
-    const lim = i >= maxD ? Math.min(a.min, 35) : a.min, S0 = buildSes(key, roles, tp, a, st, kit, home, slots); trimSes(S0, slots, lim);
-    if (S0.main.flat().length < 3) st.miss.push(key + ':za mało'); S0.note = noteFor(S0, slots, a, home); S0.groups = [...new Set(S0.main.flat().map((sl) => ROLE[slots[sl].role].g))]; ses[key] = S0; tpl[d] = key;
-  });
-  capVol(ses, slots, a);
-  const rest = [1, 2, 3, 4, 5, 6, 0].filter((d) => !(d in tpl)); let pool = a.swim ? Math.min(a.swim, rest.length) : 0; const mobN = a.posture.length || a.pain.length || a.pnow.length || a.job === 'sit' ? 1 : 0; let mob = mobN;
-  rest.forEach((d) => { if (pool > 0) { tpl[d] = 'pool'; pool--; } else if (mob > 0) { tpl[d] = 'mob'; mob--; } else tpl[d] = 'off'; });
-  const plan = { type: 'gen', v: 1, made: TODAY, ans: a, ses, slots, tpl, miss: st.miss }; plan.vol = planVol(plan); plan.why = whyFor(a, plan).concat(why); return plan;
-}
-// tygodniowy limit serii na partię: więcej nie znaczy lepiej
-function capVol(ses, slots, a) {
-  const cap = (g) => (a.lvl === 'start' ? 12 : a.lvl === 'mid' ? 16 : 20) + (g === 'legs' ? 6 : 0) + (a.prio.some((p) => (p === 'glutes' ? 'legs' : p) === g) ? 4 : 0) - a.rec * 2;
-  for (let k = 0; k < 60; k++) { const v = planVol({ ses, slots }), g = Object.keys(v).find((x) => v[x] > cap(x)); if (!g) return; let b = null, bs = 0;
-    for (const s in ses) ses[s].main.flat().forEach((sl, i) => { const S1 = slots[sl], e = P.ex[S1.o[0][0]]; if (S1.o[0][1] > 2 && e.p.some((m) => GRP[g].includes(m))) { const w = S1.o[0][1] * 10 + i - (ROLE[S1.role].g === g ? 0 : 5); if (w > bs) { bs = w; b = sl; } } }); if (!b) return; slots[b].o.forEach((o) => { o[1] = Math.max(2, o[1] - 1); }); }
-}
 function planVol(p) { const o = { back: 0, chest: 0, shoulder: 0, arms: 0, abs: 0, legs: 0 }; for (const k in p.ses) for (const sl of p.ses[k].main.flat()) { const s = p.slots[sl], e = P.ex[s.o[0][0]]; for (const g in GRP) if (e.p.some((m) => GRP[g].includes(m))) o[g] += s.o[0][1]; } return o; }
 function noteFor(S0, slots, a, home) { const n = S0.main.flat().map((sl) => ROLE[slots[sl].role].n); return `${home ? 'Wersja domowa. ' : ''}Zaczynasz od: ${n.slice(0, 2).join(', ')}. ${a.goal === 'sila' ? 'Dłuższe przerwy przy głównych ćwiczeniach, technika przed ciężarem.' : a.goal === 'redukcja' ? 'Krótsze przerwy i duże ćwiczenia: więcej pracy w tym samym czasie.' : 'Ostatnie powtórzenia mają być trudne, ale czyste technicznie.'}`; }
 function whyFor(a, p) {
-  const g = { masa: 'Masa mięśniowa: większość serii w zakresie 6–15 powtórzeń, każda duża partia co najmniej 2 razy w tygodniu, jeśli pozwala na to liczba dni.', sila: 'Siła: niewiele powtórzeń i długie przerwy w głównych ćwiczeniach, lżejsze ćwiczenia dodatkowe.', redukcja: 'Redukcja: duże ćwiczenia, krótsze przerwy i utrzymanie ciężarów, żeby tracić tłuszcz, a nie mięśnie.', zdrowie: 'Zdrowie i sprawność: całe ciało, umiarkowane ciężary i duży zapas.', kondycja: 'Kondycja: więcej powtórzeń, krótkie przerwy i stałe tempo.' }[a.goal], w = [['Cel', g]], n = a.days.length;
-  w.push(['Podział', n <= 3 ? `${n} ${pl(n, 'trening', 'treningi', 'treningów')} całego ciała: przy tej liczbie dni każda partia dostaje bodziec na większości treningów.` : n === 4 ? 'Góra i dół na zmianę: każda partia 2 razy w tygodniu, z dniami na regenerację.' : 'Podział na pchanie, ciągnięcie i nogi, żeby kolejne dni nie obciążały tych samych mięśni.']);
-  w.push(['Poziom', a.lvl === 'start' ? 'Stabilne ćwiczenia, 2–3 serie i brak trudnych technicznie ruchów. Najpierw technika, potem ciężar.' : a.lvl === 'mid' ? 'Po 3 serie, mieszanka wolnych ciężarów i maszyn.' : 'Więcej serii i trudniejsze warianty.']);
-  if (a.pain.length || a.pnow.length) w.push(['Wrażliwe miejsca', 'Usunięte ćwiczenia, które mocno obciążają: ' + a.pain.concat(a.pnow).filter((x, i, A) => A.indexOf(x) === i).map((x) => PAIN[x].toLowerCase()).join(', ') + '. Dotyczy to także zamienników i rozgrzewki.']);
+  const n = a.days.length, w = [], S1 = (x) => fmt(x, 0), g = { masa: 'Masa mięśniowa: o wyniku decyduje głównie liczba serii w tygodniu, więc od niej zaczyna się cały plan.', sila: 'Siła: mało powtórzeń, długie przerwy i główne ćwiczenia na początku treningu.', redukcja: 'Redukcja: utrzymane ciężary i serie, żeby tracić tłuszcz, a nie mięśnie. O spadku wagi decyduje jedzenie.', zdrowie: 'Zdrowie: całe ciało, umiarkowane ciężary i duży zapas.', kondycja: 'Kondycja: więcej powtórzeń i krótsze przerwy.' }[a.goal]; w.push(['Cel', g]);
+  const alt = (p.tried || []).filter(([x]) => x !== p.split).map(([x]) => x); if (p.split) w.push(['Podział', `${n} ${pl(n, 'trening', 'treningi', 'treningów')}: ${p.split}.` + (alt.length ? ` Wypadł lepiej niż: ${[...new Set(alt)].join('; ')}.` : '') + (n > 1 ? ' Kolejność dni ustawiona tak, żeby te same partie miały przerwę.' : '')]);
+  if (p.W) { const big = MM.filter((m) => MWT[m] >= 0.85 && !(p.lim || []).includes(m)), lo = Math.min(...big.map((m) => p.mv[m])), hi = Math.max(...big.map((m) => p.mv[m])); w.push(['Objętość', `Duże partie dostają od ${S1(lo)} do ${S1(hi)} serii w tygodniu (praca pośrednia liczy się za pół serii). ` + (a.lvl === 'start' ? 'Na początku mniej wystarcza, a stawy i ścięgna mają czas się przyzwyczaić.' : 'Dla budowy mięśni wytyczne ACSM z 2026 r. mówią o ok. 10 seriach na partię.')]); }
+  w.push(['Poziom', a.lvl === 'start' ? 'Stabilne ćwiczenia bez trudnych technicznie ruchów. Najpierw technika, potem ciężar.' : a.lvl === 'mid' ? 'Mieszanka wolnych ciężarów i maszyn.' : 'Więcej serii i trudniejsze warianty.']);
+  if (a.pain.length || a.pnow.length) w.push(['Wrażliwe miejsca', 'Usunięte ćwiczenia, które mocno obciążają: ' + a.pain.concat(a.pnow).filter((x, i, A) => A.indexOf(x) === i).map((x) => PAIN[x].toLowerCase()).join(', ') + '. Dotyczy to także zamienników i rozgrzewki.' + (Object.values(a.ag).some((x) => x.length) ? ' Odpadły też ruchy, które według Ciebie nasilają ból.' : '')]);
+  const T = a.test || {}, tx = [T.oh === 0 && 'bez wyciskania prosto nad głowę', T.sq === 0 && 'przysiady w stabilnych wersjach zamiast ze sztangą', T.hin === 0 && 'bez martwego ciągu z podłogi', T.bal === 0 && 'mniej ćwiczeń na jednej nodze', T.pul === 0 && 'podciąganie tylko ze wspomaganiem', T.pus === 0 && 'łatwiejsze wersje pompek'].filter(Boolean); if (tx.length) w.push(['Testy ruchu', tx.join(', ').replace(/^./, (c) => c.toUpperCase()) + '.']);
+  const cx = [a.cond.includes('htn') && 'bez pozycji głową w dół i długiego wstrzymywania', a.cond.includes('osteo') && 'bez zgięć tułowia, skrętów z ciężarem i skoków', a.cond.includes('joint') && 'więcej maszyn, bez skoków', a.cond.includes('asthma') && 'dłuższa, spokojna rozgrzewka i leki pod ręką', a.cond.includes('diab') && 'sprawdzaj cukier przed treningiem i miej przy sobie coś słodkiego', a.cond.includes('beta') && 'kieruj się oddechem i zapasem powtórzeń, nie tętnem'].filter(Boolean); if (cx.length) w.push(['Zdrowie', cx.join('; ').replace(/^./, (c) => c.toUpperCase()) + '.']);
   if (a.posture.length) w.push(['Postawa', [a.posture.includes('lord') ? 'więcej pracy pośladków i brzucha oraz rozciąganie zginaczy bioder' : '', a.posture.includes('kyph') ? 'więcej pracy górnych pleców i tyłu barków oraz rozciąganie klatki' : ''].filter(Boolean).join('; ') + '.']);
-  if (a.prio.length) w.push(['Priorytety', a.prio.map((x) => PRN[x]).join(', ') + ': wcześniej w treningu' + (a.rec < 2 && !a.gentle && a.lvl !== 'start' ? ' i z dodatkową serią.' : '.')]); if (a.less.length) w.push(['Mniej', a.less.map((x) => PRN[x]).join(', ') + ': tylko tyle, żeby utrzymać równowagę.']);
-  if (a.rec) w.push(['Regeneracja', a.rec === 2 ? 'Mało snu, stres, ciężka praca lub wiek oznaczają wolniejszą regenerację, więc jest o jedną serię mniej.' : 'Objętość zostaje umiarkowana. Gdy śpisz gorzej, zrób tylko serie obowiązkowe.']);
+  if (a.prioM.length || a.prio.length) w.push(['Priorytety', (a.prioM.length ? a.prioM.map((m) => MMN[m]) : a.prio.map((x) => PRN[x])).join(', ').replace(/^./, (c) => c.toUpperCase()) + ': więcej serii w tygodniu i wcześniej w treningu.']); if (a.less.length) w.push(['Mniej', a.less.map((x) => PRN[x]).join(', ').replace(/^./, (c) => c.toUpperCase()) + ': tylko tyle, żeby utrzymać równowagę.']);
+  if (a.rec) w.push(['Regeneracja', a.rec === 2 ? 'Sen, stres, praca, wiek lub inny sport oznaczają wolniejszą regenerację, więc serii jest wyraźnie mniej.' : 'Objętość jest trochę niższa, bo regeneracja jest ograniczona. Gdy śpisz gorzej, zrób tylko serie obowiązkowe.']);
   if (a.gentle) w.push(['Ostrożny start', 'Bez małej liczby powtórzeń z dużym ciężarem, więcej maszyn i stabilnych pozycji.']); if (a.youth) w.push(['Wiek', 'Poniżej 18 lat: co najmniej 8–10 powtórzeń, bez rekordów na jedno powtórzenie. Trenuj pod okiem dorosłego lub trenera.']);
+  if (n > (a.lvl === 'start' || a.gentle ? 4 : 6)) w.push(['Tempo na start', `Zaznaczono ${n} dni. Dni powyżej 4 są krótsze, żeby ciało zdążyło się zregenerować.`]);
   return w;
 }
 // wersja domowa (albo siłowniana) dowolnego treningu: te same partie, inny sprzęt
 function twinSes(sid, a, toHome) {
+  fillAns(a);
   const src = P.ses[sid]; if (!src) return null; const slots = {}, st = { all: new Set(), def: new Set(), ses: new Set(), miss: [] }, kit = toHome ? new Set(a.kit) : GYMKIT, roles = [];
   for (const sl of src.main.flat()) { const e = P.ex[P.slots[sl].o[0][0]]; let r = P.slots[sl].role || (e.m && ROLE[e.m.pat] ? e.m.pat : null); if (!r || roles.includes(r)) { const alt = r && ROLE[r].f.find((x) => ROLE[x] && !roles.includes(x)); r = alt || null; } if (r) roles.push(r); }
   const S0 = buildSes(sid, roles, { t: src.title, tone: src.tone }, a, st, kit, toHome, slots); trimSes(S0, slots, a.min || 60); S0.note = toHome ? 'Te same partie co na siłowni, ze sprzętem, który masz w domu. Bez większych ciężarów rób serie bliżej zmęczenia i wolniej opuszczaj.' : 'Te same partie co w domu, na sprzęcie z siłowni.'; return { ses: S0, slots };
+}
+
+// ===== algorytm planu 2: cele tygodniowe na mięsień, wybór podziału, układ dni, dobór serii i kontrola (test: qa/algo_qa.js) =====
+// Założenia liczbowe: ACSM 2026 (co najmniej 2 razy w tygodniu, ok. 10 serii na partię dla masy, ciężko i mało serii dla siły), Pelland i in. (serie pośrednie liczone jako 0,5,
+// malejące korzyści), Remmert i in. (ok. 11 serii na partię w jednym treningu to górna granica opłacalności), Singer i in. (przerwy co najmniej 60 s), WHO 2020, NSCA dla młodzieży.
+const MM = ['chest', 'delt_f', 'delt_s', 'delt_r', 'lats', 'traps', 'biceps', 'triceps', 'abs', 'obliq', 'quads', 'hams', 'glutes', 'calves'];
+const MMN = { chest: 'klatka', delt_f: 'przód barków', delt_s: 'bok barków', delt_r: 'tył barków', lats: 'najszerszy grzbietu', traps: 'górne plecy', biceps: 'biceps', triceps: 'triceps', abs: 'brzuch', obliq: 'skośne brzucha', quads: 'przód uda', hams: 'tył uda', glutes: 'pośladki', calves: 'łydki' };
+const MR = { chest: ['ipress', 'fly', 'hpress'], delt_f: ['vpress', 'ipress'], delt_s: ['side', 'vpress'], delt_r: ['rear', 'hpull'], lats: ['vpull', 'hpull'], traps: ['hpull', 'trap', 'rear'], biceps: ['bi', 'vpull'], triceps: ['tri', 'hpress'], abs: ['cflex', 'cext'], obliq: ['crot'], quads: ['squat', 'kext', 'lunge'], hams: ['kflex', 'hinge'], glutes: ['glute', 'hinge', 'abd'], calves: ['calf'] };
+const MGR = { chest: 'chest', delt_f: 'shoulder', delt_s: 'shoulder', delt_r: 'shoulder', lats: 'back', traps: 'back', biceps: 'arms', triceps: 'arms', abs: 'abs', obliq: 'abs', quads: 'legs', hams: 'legs', calves: 'legs', glutes: 'glutes' };
+const MBIG = ['chest', 'lats', 'traps', 'quads', 'hams', 'glutes'];
+// waga mięśnia w celu tygodniowym: małe partie dostają dużo pracy pośrednio, więc nie potrzebują pełnej puli
+const MWT = { chest: 1, delt_f: 0.6, delt_s: 0.8, delt_r: 0.7, lats: 1, traps: 0.9, biceps: 0.75, triceps: 0.75, abs: 0.6, obliq: 0.4, quads: 1, hams: 0.85, glutes: 0.9, calves: 0.5 };
+const COND = { htn: 'Leczone nadciśnienie', diab: 'Cukrzyca lub stan przedcukrzycowy', asthma: 'Astma', joint: 'Choroba zwyrodnieniowa lub zapalna stawów', osteo: 'Osteoporoza lub osteopenia', beta: 'Leki zwalniające tętno (np. beta-blokery)' };
+// co nasila ból -> wykluczone wzorce (p), słowa w nazwie (r)
+const AGG = {
+  knee: { deep: ['Głęboki przysiad', { p: ['squat', 'lunge'], x: /skrzyn|do ławki|ścian/i }], ext: ['Prostowanie nogi', { p: ['kext'] }], stair: ['Schody i wykroki', { p: ['lunge'] }], kneel: ['Klękanie', { r: /klęk|na kolanach/i }] },
+  back: { bend: ['Schylanie się', { p: ['hinge', 'cflex'], r: /w opadzie|skłon/i }], ext: ['Odginanie w tył', { p: ['low'], r: /nad głow.*stoj|superman/i }], twist: ['Skręty', { p: ['crot'], r: /skręt|rotac/i }], lift: ['Dźwiganie', { c: 'back' }] },
+  shoulder: { over: ['Ręce nad głową', { p: ['vpress', 'vpull'], r: /nad głow|zza głowy|pullover/i }], push: ['Wyciskanie', { p: ['hpress', 'ipress', 'fly'] }], side: ['Unoszenie w bok', { p: ['side'] }] },
+  elbow: { flex: ['Zginanie', { p: ['bi'] }], ext: ['Prostowanie', { p: ['tri'] }], grip: ['Mocny chwyt', { r: /martwy|podciąg|spacer farmera|zwis/i }] },
+  hip: { deep: ['Głębokie zginanie', { p: ['squat', 'lunge'] }], side: ['Ruch w bok', { p: ['abd'] }] }, neck: { over: ['Ręce nad głową', { p: ['vpress', 'trap'] }], curl: ['Unoszenie głowy', { p: ['cflex'] }] },
+  wrist: { sup: ['Podpór na dłoniach', { r: /pompk|podpor|niedźwied|deska z dłońmi|psie/i }] }, ankle: { calf: ['Wspięcia na palce', { p: ['calf'] }], jump: ['Skoki i bieg', { c: 'imp' }] }
+};
+const TESTQ = { oh: ['Ręce nad głową', 'Stań plecami do ściany i unieś proste ręce. Dotkniesz kciukami ściany bez odrywania lędźwi?'], sq: ['Głęboki przysiad', 'Zejdziesz nisko z piętami na ziemi i bez upadania w tył?'], hin: ['Skłon', 'Z lekko ugiętymi kolanami sięgniesz dłońmi za połowę goleni, z prostymi plecami?'], bal: ['Równowaga', 'Ustoisz 20 sekund na każdej nodze?'] };
+const uniq = (a) => [...new Set(a)];
+// wyniki testów i choroby: dodatkowe twarde zakazy; bez odpowiedzi nic się nie zmienia
+function exBlock(e, a, id) {
+  for (const loc in a.ag || {}) for (const k of a.ag[loc]) { const g = AGG[loc] && AGG[loc][k]; if (!g) continue; const r = g[1]; if (r.p && r.p.includes(e.m.pat) && !(r.x && r.x.test(e.n)) || r.c && e.m.c.includes(r.c) || r.r && r.r.test(e.n)) return 'ból: ' + loc; }
+  const c = a.cond || [], T = a.test || {};
+  if (c.includes('osteo') && (e.m.pat === 'cflex' || e.m.c.includes('imp') || /brzuszk|spięci|scyzoryk|rowerek \(|przysiad ze skrętem/i.test(e.n) || /skręt|rotac/i.test(e.n) && e.t !== 'bw' && e.m.pat === 'crot')) return 'osteoporoza';
+  if (c.includes('htn') && e.m.c.includes('inv')) return 'nadciśnienie'; if (c.includes('joint') && e.m.c.includes('imp')) return 'stawy';
+  if (T.oh === 0 && /wycisk\S* .*nad głow|nad głow\S* .*wycisk|rwanie|podrzut/i.test(e.n) && !/skos|landmine/i.test(id + e.n)) return 'zakres barków'; if (T.oh === 0 && e.m.pat === 'vpress' && !/landmine|skos|uniesienie talerza/i.test(id + e.n)) return 'zakres barków'; if (T.oh === 0 && e.m.pat === 'tri' && /nad głow|zza głowy/i.test(e.n)) return 'zakres barków';
+  if (T.sq === 0 && /^(squat_bb|front_squat|deep_squat_hold|x_sq_.*_(bb|fb))$/.test(id)) return 'zakres przysiadu'; if (T.hin === 0 && /martwy ciąg z podłogi|^Martwy ciąg( sumo)?$/i.test(e.n)) return 'zakres skłonu';
+  if (T.bal === 0 && e.m.lv >= 2 && /jednej nodze|bułgar/i.test(e.n)) return 'równowaga';
+  return '';
+}
+function exTaste(e, a, id) { // miękkie preferencje
+  let s = 0; const T = a.test || {}, q = a.eqL || [];
+  if (q.length) { const m = { bb: /sztang|gryf/i, db: /hant/i, cab: /wyciąg|bram/i, mach: /maszyn|suwnic|smith|hack/i, kb: /kettle/i, bw: /bez sprzętu|drążek|poręcze|^mata$/i }; if (q.some((k) => m[k] && m[k].test(e.eq))) s += 3; }
+  if (T.bal === 0 && /jednej nodze|jednonóż|bułgar|wykrok/i.test(e.n)) s -= 4; if (T.sq === 0 && e.m.pat === 'squat' && /suwnic|do ławki|skrzyni|piętami na/i.test(e.n)) s += 3; if (T.pul === 0 && /^podciąg|chinup|pullup/i.test(e.n + id) && !/wspomag|gum|assist|band/i.test(e.n + id)) s -= 9; if (T.pus === 0 && /pompk/i.test(e.n) && e.m.lv >= 1 && !/kolan|podwyższ|ścian|ławce/i.test(e.n)) s -= 6;
+  if ((a.cond || []).includes('joint') && /maszyn|wyciąg|suwnic/i.test(e.eq)) s += 1.5; return s;
+}
+// ---------- 1. cel tygodniowy (serie, praca pośrednia liczona jako 0,5) ----------
+function weekTarget(a) {
+  const base = { start: 8, mid: 12, pro: 15 }[a.lvl], g = { masa: 1, sila: 0.8, redukcja: 0.85, zdrowie: 0.7, kondycja: 0.7 }[a.goal] || 0.9;
+  const rec = 1 - 0.12 * a.rec, age = a.senior ? 0.85 : a.youth ? 0.8 : 1, ease = a.back2 ? 0.8 : 1, sp = 1 - Math.min(0.2, (a.sportD || 0) * 0.05), T = {}, pr = a.prioM && a.prioM.length ? a.prioM : a.prio.flatMap((p) => MM.filter((m) => MGR[m] === p)), le = a.less.flatMap((p) => MM.filter((m) => MGR[m] === p || p === 'legs' && MGR[m] === 'legs'));
+  for (const m of MM) { let x = base * g * rec * age * ease * (['quads', 'hams', 'glutes', 'calves'].includes(m) ? sp : 1) * MWT[m]; if (pr.includes(m)) x = Math.max(x * 1.35, Math.min(10, x * 1.8)) * (a.gentle ? 0.9 : 1); else if (le.includes(m)) x *= 0.55; T[m] = Math.round(clamp(x, 2, 20) * 2) / 2; }
+  return T;
+}
+// ile z idealnego celu mieści się w podanym czasie: reszta partii schodzi równo, priorytety na końcu
+function fitTarget(W, a, RV) {
+  const over = a.min <= 30 ? 9 : a.senior ? 17 : 14, per = (k) => (k === 'main' ? 0.8 : 0.65) + restGen(k === 'main' ? 'squat' : 'bi', a) / 60 * 0.8, mps = (per('main') + per('acc')) / 2 + 1.5 / (a.lvl === 'start' || a.rec === 2 ? 2 : 3), pairK = (a.pace === 'fast' || a.min <= 45) && !a.gentle ? 0.86 : 1, maxD = a.lvl === 'start' || a.senior || a.gentle ? 4 : 6;
+  const sets = a.days.reduce((s, d, i) => s + Math.min(a.gentle ? 18 : 25, Math.max(9, (i >= maxD ? Math.min(a.min, 35) : a.min) - over) / (mps * pairK)), 0), lim = [], T = Object.assign({}, W), kinds = uniq(a.days.map((d) => a.homeDays.includes(d)));
+  for (const m of MM) { let b = 0; for (const h of kinds) for (const r in ROLE) { const v = RV(r, h); if (v) b = Math.max(b, v[m]); } if (b < 1) { lim.push(m); T[m] = b ? T[m] * 0.45 : 0; } }
+  const pr = a.prioM.length ? a.prioM : a.prio.flatMap((p) => MM.filter((m) => MGR[m] === p)), S = (k) => MM.reduce((s, m) => s + T[m] * (pr.includes(m) ? Math.min(1, k * 1.35) : k), 0), cap = sets * 1.7; let k = 1; while (k > 0.3 && S(k) > cap) k -= 0.02;
+  for (const m of MM) T[m] = Math.round(T[m] * (pr.includes(m) ? Math.min(1, k * 1.35) : k) * 10) / 10; return { W: T, fit: +k.toFixed(2), lim };
+}
+const volOne = (V, id, n, k) => { const e = P.ex[id]; for (const m of e.p) if (m in V) V[m] += n * (k || 1); for (const m of e.s) if (m in V) V[m] += n * 0.5 * (k || 1); return V; };
+const zeroV = () => Object.fromEntries(MM.map((m) => [m, 0]));
+const sesVol = (S0, slots) => S0.main.flat().reduce((V, sl) => volOne(V, slots[sl].o[0][0], slots[sl].o[0][1]), zeroV());
+function planMV(p) { const V = zeroV(); for (const k in p.ses) { const v = sesVol(p.ses[k], p.slots); for (const m of MM) V[m] += v[m]; } return V; }
+const lossV = (V, T, pr) => { let s = 0; for (const m of MM) { if (!T[m]) continue; const x = (V[m] - T[m]) / T[m]; s += (x < 0 ? 1.7 * x * x : x > 0.25 ? 0.8 * (x - 0.25) ** 2 : 0) * (0.5 + MWT[m]) * (pr && pr.includes(m) ? 1.8 : 1); } return s; };
+// ---------- 2. podziały tygodnia ----------
+const SPL2 = { 1: [['FA']], 2: [['FA', 'FB'], ['FA', 'FC']], 3: [['FA', 'FB', 'FC'], ['U1', 'L1', 'FB'], ['P1', 'Q1', 'L1']], 4: [['U1', 'L1', 'U2', 'L2'], ['FA', 'FB', 'FC', 'FB'], ['U1', 'L1', 'FA', 'FB']], 5: [['U1', 'L1', 'P2', 'Q1', 'L2'], ['U1', 'L1', 'U2', 'L2', 'FA'], ['P1', 'Q1', 'L1', 'U2', 'L2']], 6: [['P1', 'Q1', 'L1', 'P2', 'Q2', 'L2'], ['U1', 'L1', 'U2', 'L2', 'U1', 'L1']] };
+const SPN = { F: 'całe ciało', U: 'góra i dół', P: 'pchanie, ciągnięcie i nogi' };
+const spName = (T) => { const f = T.filter((x) => x[0] === 'F').length, p = T.filter((x) => /^[PQ]/.test(x)).length; return f === T.length ? SPN.F : p === 0 && !f ? SPN.U : p ? (T.some((x) => x[0] === 'U') ? 'góra, dół i osobne dni pchania i ciągnięcia' : SPN.P) : 'góra, dół i całe ciało'; };
+function perms(A) { if (A.length < 2) return [A]; const out = [], seen = new Set(); A.forEach((x, i) => { if (seen.has(x)) return; seen.add(x); perms(A.filter((_, j) => j !== i)).forEach((r) => out.push([x].concat(r))); }); return out; }
+const gapDays = (d1, d2) => ((d2 - d1 + 7) % 7) || 7;
+function clash(vols, days) { // te same duże partie w dwa kolejne dni (także niedziela i poniedziałek)
+  let s = 0; const n = days.length; if (n < 2) return 0; for (let i = 0; i < n; i++) { const j = (i + 1) % n; if (gapDays(days[i], days[j]) !== 1) continue; for (const m of MBIG) if (vols[i][m] >= 3 && vols[j][m] >= 3) s += Math.min(vols[i][m], vols[j][m]) / 4; } return s;
+}
+function freqOf(vols) { const f = {}; for (const m of MM) f[m] = vols.filter((v) => v[m] >= 2).length; return f; }
+// ---------- 3. role w treningach: przeszukiwanie lokalne na wektorach obciążenia ----------
+function roleVec(a, kits) { const C = {}; return (r, home) => { const k = r + (home ? 'h' : ''); if (!(k in C)) { const L = rolePool(r, a, kits[home ? 1 : 0], home), x = L.length >= NOPT ? L[0] : null; C[k] = x ? volOne(zeroV(), x[1], 1) : null; } return C[k]; }; }
+const roleSets = (r, a, i) => { const R = ROLE[r]; let n = a.lvl === 'start' ? (R.k === 'main' && i < 2 ? 3 : 2) : R.k === 'main' ? (a.lvl === 'pro' ? 4 : 3) : 3; if (a.rec === 2) n = Math.max(2, n - 1); return n; };
+const roleMin = (r, a, i) => { const n = roleSets(r, a, i), k = ROLE[r].k; return n * (k === 'main' ? 0.75 : 0.65) + (n - 1) * restGen(r, a) / 60 + 0.75 + (k === 'main' && i < 2 ? 1.6 : 0); };
+function planRoles(T, days, a, RV, W, pr, adj) {
+  const n = T.length, over = a.min <= 30 ? 9 : a.senior ? 17 : 14, maxD = a.lvl === 'start' || a.senior || a.gentle ? 4 : 6, cap = T.map((_, i) => Math.max(8, (i >= maxD ? Math.min(a.min, 35) : a.min) + 2 - over - (adj ? adj[i] : 0))), homeAt = (i) => a.homeDays.includes(days[i]), L = T.map((t, i) => { let R = TPLS[t].r.filter((r) => RV(r, homeAt(i))); return R; });
+  const pairK = (a.pace === 'fast' || a.min <= 45) && !a.gentle ? 0.86 : 1, minOf = (R) => R.reduce((s, r, i) => s + roleMin(r, a, i), 0) * pairK, isL = (t) => t[0] === 'L', okRole = (r, t) => (t[0] === 'F' ? true : t[0] === 'P' ? ['hpress', 'ipress', 'vpress', 'fly', 'side', 'tri', 'cext', 'cflex', 'crot'].includes(r) : t[0] === 'Q' ? ['hpull', 'vpull', 'rear', 'bi', 'trap', 'low', 'cext', 'cflex', 'crot'].includes(r) : isL(t) ? ['legs', 'abs'].includes(ROLE[r].g) || r === 'low' : ROLE[r].g !== 'legs');
+  const memo = new Map(), sesM = (R, i) => { const k = (homeAt(i) ? 'h' : 'g') + R.join(); let x = memo.get(k); if (!x) memo.set(k, (x = { v: volR(R, i), m: minOf(R), main: R.filter((r) => ROLE[r].k === 'main').length, core: R.filter((r) => ROLE[r].k === 'core').length })); return x; };
+  const vecC = {}, vec = (r, h) => vecC[r + h] || (vecC[r + h] = MM.map((m) => RV(r, h)[m])), NM = MM.length, WA = MM.map((m) => W[m]), KA = MM.map((m) => (0.5 + MWT[m]) * (pr && pr.includes(m) ? 1.8 : 1)), BIG = MBIG.map((m) => [MM.indexOf(m), 0.75 * (a.less.includes(MGR[m]) ? 0.2 : 1)]), consec = days.map((d, i) => n > 1 && gapDays(d, days[(i + 1) % n]) === 1);
+  const volR = (R, i) => { const V = new Float64Array(NM), h = homeAt(i); R.forEach((r, j) => { const v = vec(r, h), k = roleSets(r, a, j); for (let q = 0; q < NM; q++) V[q] += v[q] * k; }); return V; };
+  const cost = () => { const SM = L.map(sesM), vols = SM.map((x) => x.v); let s = 0; for (let q = 0; q < NM; q++) { let t = 0; for (const v of vols) { t += v[q]; if (v[q] > 10) s += (v[q] - 10) * 0.15; } if (!WA[q]) continue; const x = (t - WA[q]) / WA[q]; s += (x < 0 ? 1.7 * x * x : x > 0.25 ? 0.8 * (x - 0.25) ** 2 : 0) * KA[q]; }
+    if (n > 1) for (const [q, w] of BIG) { let f = 0; for (const v of vols) if (v[q] >= 2) f++; if (f < 2) s += w; }
+    const FL = L.flat(), nIn = (q) => { let c = 0; for (const r of FL) if (q.includes(r)) c++; return c; }; L.forEach((R, i) => { const o = SM[i].m - cap[i]; if (o > 0) s += o * 0.09; if (R.length < 4 && a.min > 35) s += 0.5; if (SM[i].main < 2) s += 0.6; const c = SM[i].core; if (c > 2) s += 1; if (!R.length) s += 9; });
+    const push = nIn(['hpress', 'ipress', 'vpress', 'fly']), pull = nIn(['hpull', 'vpull', 'rear']); if (push > pull) s += (push - pull) * 0.35; if (a.posture.includes('kyph') && !FL.includes('rear')) s += 0.8; if (!SM.some((x) => x.core)) s += 1; if (a.posture.includes('lord') && !FL.includes('cext')) s += 0.5;
+    const has = nIn, may = (q) => q.some((r) => RV(r, homeAt(0))); for (const q of [['squat', 'lunge'], ['hinge'], ['hpress', 'ipress'], ['hpull', 'vpull']]) if (!has(q) && may(q)) s += 0.7;
+    L.forEach((R, i) => { if (isL(T[i]) && !R.some((r) => ['squat', 'lunge', 'hinge'].includes(r))) s += 1.2; }); if (a.goal === 'sila') { const w = [['squat'], ['hinge'], ['hpress'], ['vpress'], ['hpull', 'vpull']]; for (const q of w) if (may(q)) s += Math.max(0, (n >= 4 ? 2 : 1) - has(q)) * 0.5; } for (let i = 0; i < n; i++) if (consec[i]) { const A = vols[i], B = vols[(i + 1) % n]; for (const [q] of BIG) if (A[q] >= 3 && B[q] >= 3) s += Math.min(A[q], B[q]) * 0.03; } return s; };
+  const RL = Object.keys(ROLE), mayC = {}; let best = cost();
+  for (let it = 0; it < 40; it++) { let mv = null, mb = best - 1e-4;
+    for (let i = 0; i < n; i++) { const R = L[i], cand = RL.filter((r) => !R.includes(r) && okRole(r, T[i]) && RV(r, homeAt(i)));
+      for (let j = 0; j <= R.length; j++) { const keep = R.slice(); if (j < R.length) { L[i] = keep.filter((_, q) => q !== j); if (L[i].length >= 3) { const c = cost(); if (c < mb) { mb = c; mv = [i, L[i]]; } } }
+        for (const r of cand) { if (j < R.length && ROLE[R[j]].k === 'main' && ROLE[r].k !== 'main' && j < 2) continue; const N = keep.slice(); if (j < R.length) N[j] = r; else N.push(r); if (N.length > 9) continue; L[i] = N; const c = cost(); if (c < mb) { mb = c; mv = [i, N]; } } L[i] = keep; } }
+    if (!mv) break; L[mv[0]] = mv[1]; best = mb; }
+  // kolejność: priorytety i duże ćwiczenia na początku, brzuch na końcu (chyba że jest priorytetem)
+  const pri = (r) => (pr.some((m) => MR[m].includes(r)) ? -1.5 : 0), ORD = { main: 0, acc: 2, core: 3 }; L.forEach((R, i) => { const base = TPLS[T[i]].r; L[i] = R.map((r) => [ORD[ROLE[r].k] + pri(r) + (base.indexOf(r) < 0 ? 9 : base.indexOf(r)) * 0.05 + (r === 'low' ? 0.9 : 0), r]).sort((x, y) => x[0] - y[0]).map((x) => x[1]); });
+  return { L, cost: best };
+}
+// ---------- 4. dostrajanie liczby serii na gotowym planie ----------
+function tuneSets(ses, slots, a, W, pr, lims) {
+  const keys = Object.keys(ses), hiN = a.lvl === 'pro' ? 5 : 4, loN = 2, all = keys.flatMap((k) => ses[k].main.flat().map((sl) => [k, sl]));
+  const cost = () => { const V = zeroV(); let s = 0; for (const k of keys) { const v = sesVol(ses[k], slots); for (const m of MM) { V[m] += v[m]; if (v[m] > 10) s += (v[m] - 10) * 0.2; } const o = mainMin(ses[k], slots) - lims[k]; if (o > 0) s += o * 0.25; const tot = ses[k].main.flat().reduce((q, sl) => q + slots[sl].o[0][1], 0); if (tot > (a.gentle ? 18 : 26)) s += (tot - (a.gentle ? 18 : 26)) * 0.3; } return s + lossV(V, W, pr); };
+  const set = (sl, d) => slots[sl].o.forEach((o) => { o[1] = o[1] + d; }); let best = cost();
+  for (let it = 0; it < 60; it++) { let mv = null, mb = best - 1e-4; for (const [k, sl] of all) for (const d of [1, -1]) { const n = slots[sl].o[0][1] + d; if (n < loN || n > (a.gentle || a.youth || a.lvl === 'start' ? 3 : hiN)) continue; set(sl, d); const c = cost(); set(sl, -d); if (c < mb) { mb = c; mv = [sl, d]; } } if (!mv) break; set(mv[0], mv[1]); best = mb; }
+  return best;
+}
+// ---------- 5. kontrola gotowego planu: liczona od nowa z samego wyniku ----------
+function auditPlan(p) {
+  const a = p.ans, out = [], ok = (hard, n, c, d) => out.push({ n, ok: !!c, hard: hard ? 1 : 0, d: c ? '' : d || '' }), ks = Object.keys(p.ses), hk = new Set(a.kit), all = [], mains = [];
+  for (const k of ks) for (const b of ['warm', 'pre', 'main', 'post']) for (const sl of (p.ses[k][b] || []).flat()) { const s = p.slots[sl]; s.o.forEach((o, i) => { all.push([k, b, sl, o, i]); if (b === 'main' && !i) mains.push([k, sl, o]); }); }
+  const E = (o) => P.ex[o[0]], bad = (f) => all.filter(f), nm = (L) => L.slice(0, 2).map((x) => E(x[3]).n).join(', ');
+  let L = bad(([k, , , o]) => !kitOk(E(o), p.ses[k].kind === 'home' ? hk : GYMKIT)); ok(1, 'Masz sprzęt do każdego ćwiczenia i zamiennika', !L.length, nm(L));
+  L = bad(([, , , o]) => a.pain.concat(a.pnow).some((x) => E(o).m.c.includes(x))); ok(1, 'Nic nie obciąża mocno wrażliwych miejsc', !L.length, nm(L));
+  L = bad(([, , , o]) => exBlock(E(o), a, o[0])); ok(1, 'Zgodność z testami ruchu, bólem i chorobami', !L.length, nm(L));
+  L = bad(([, , , o]) => E(o).m.lv === 3 && (a.lvl !== 'pro' || a.gentle) || E(o).m.lv === 2 && (a.lvl === 'start' || a.gentle)); ok(1, 'Trudność dopasowana do doświadczenia', !L.length, nm(L));
+  L = bad(([, , , o]) => a.ban.includes(o[0])); ok(1, 'Bez ćwiczeń, które odrzucasz', !L.length, nm(L));
+  L = bad(([, b, , o]) => b === 'main' && E(o).t === 'kg' && (a.youth || a.gentle || a.lvl === 'start') && parseRx(o[2]).lo < 8); ok(1, 'Bezpieczny zakres powtórzeń', !L.length, nm(L));
+  L = bad(([, b, , o]) => { const r = parseRx(o[2]); return !(o[1] >= 1 && o[1] <= 5) || (r.time ? r.sec < 10 || b === 'main' && (a.cond || []).includes('htn') && r.sec > 45 : !(r.lo >= 3 && r.hi >= r.lo && r.hi <= 30)); }); ok(1, 'Poprawne serie, powtórzenia i czasy', !L.length, nm(L));
+  const slo = ks.flatMap((k) => ['warm', 'pre', 'main', 'post'].flatMap((b) => p.ses[k][b].flat())); ok(1, 'W każdym miejscu 7 różnych opcji', slo.every((sl) => p.slots[sl].o.length === NOPT && new Set(p.slots[sl].o.map((o) => o[0])).size === NOPT), '');
+  ok(1, 'Żadne ćwiczenie nie powtarza się w jednym treningu', ks.every((k) => { const ids = ['warm', 'pre', 'main', 'post'].flatMap((b) => p.ses[k][b].flat().map((sl) => p.slots[sl].o[0][0])); return new Set(ids).size === ids.length; }), '');
+  ok(1, 'Rozgrzewka przed i rozciąganie po każdym treningu', ks.every((k) => p.ses[k].warm.length && p.ses[k].post.length), '');
+  const tr = Object.keys(p.tpl).filter((d) => p.ses[p.tpl[d]]); ok(1, 'Co najmniej jeden dzień bez siłowni', tr.length <= 6 && tr.length === a.days.length, '');
+  const tm = ks.map((k) => [k, mainMin(p.ses[k], p.slots)]), lt = tm.filter(([, m]) => m > a.min + 6); ok(0, `Każdy trening mieści się w ${a.min} min`, !lt.length, lt.map(([k, m]) => `${k}: ok. ${Math.round(m)} min`).join(', '));
+  const vols = ks.map((k) => sesVol(p.ses[k], p.slots)), V = planMV(p), W = p.W || weekTarget(a), f = freqOf(vols), lim = p.lim || [];
+  const lo = MM.filter((m) => !lim.includes(m) && V[m] < W[m] * 0.6), hi = MM.filter((m) => V[m] > Math.max(22, W[m] * 2)); ok(0, 'Każdy mięsień dostaje dość pracy w tygodniu', !lo.length, lo.map((m) => MMN[m]).join(', ')); ok(0, 'Żaden mięsień nie jest przeciążony', !hi.length, hi.map((m) => MMN[m]).join(', '));
+  const lf = ks.length > 1 ? MBIG.filter((m) => f[m] < 2 && !lim.includes(m) && !a.less.includes(MGR[m])) : []; ok(0, 'Duże partie co najmniej 2 razy w tygodniu', ks.length > 1 && !lf.length, ks.length < 2 ? 'przy jednym treningu to niemożliwe' : lf.map((m) => MMN[m]).join(', '));
+  const ss = vols.flatMap((v, i) => MM.filter((m) => v[m] > 11.5).map((m) => ks[i] + ': ' + MMN[m])); ok(0, 'Najwyżej ok. 11 serii na partię w jednym treningu', !ss.length, ss.join(', '));
+  const days = tr.map(Number).sort((x, y) => (x + 6) % 7 - (y + 6) % 7), cl = clash(days.map((d) => vols[ks.indexOf(p.tpl[d])]), days); ok(0, 'Partie mają czas na regenerację między dniami', cl < 4.5, 'kilka treningów dzień po dniu obciąża te same partie');
+  const sum = (R) => mains.filter(([, sl]) => R.includes(p.slots[sl].role)).reduce((s, x) => s + x[2][1], 0), ph = sum(['hpress', 'ipress', 'vpress', 'fly']), pu = sum(['hpull', 'vpull', 'rear']); ok(0, 'Równowaga pchania i ciągnięcia', pu >= ph * 0.8, `${ph} serii pchania i ${pu} ciągnięcia`);
+  const pm = (a.prioM || []).filter((m) => !lim.includes(m) && V[m] < W[m] * 0.75); if ((a.prioM || []).length) ok(0, 'Priorytety mają pełną objętość', !pm.length, pm.map((m) => MMN[m]).join(', '));
+  return out;
+}
+// ---------- 6. całość ----------
+function makePlan(ans) {
+  const a = normAns(ans), n = a.days.length, hk = new Set(a.kit), W0 = weekTarget(a), pr = a.prioM.length ? a.prioM : a.prio.flatMap((p) => MM.filter((m) => MGR[m] === p)); rolePool.memo = {};
+  try {
+    const RV = roleVec(a, [GYMKIT, hk]), C = [], F = fitTarget(W0, a, RV), W = F.W;
+    for (const T0 of SPL2[Math.min(n, 6)]) { if (/^[PQ]/.test(T0[0]) && a.lvl === 'start' && n < 5) continue;
+      const quick = T0.map((t, i) => { const V = zeroV(); TPLS[t].r.slice(0, 6).forEach((r, j) => { const v = RV(r, a.homeDays.includes(a.days[i])); if (v) for (const m of MM) V[m] += v[m] * roleSets(r, a, j); }); return V; }), by = {}; T0.forEach((t, i) => { by[t] = quick[i]; });
+      let bp = null, bc = 1e9; for (const p of perms(T0)) { const c = clash(p.map((t) => by[t]), a.days) + (p[0] === T0[0] ? 0 : 0.05); if (c < bc) { bc = c; bp = p; } }
+      const r = planRoles(bp, a.days, a, RV, W, pr); C.push(Object.assign(r, { T: bp, score: r.cost + (a.lvl === 'start' && T0[0][0] !== 'F' && n <= 3 ? 0.25 : 0) })); }
+    C.sort((x, y) => x.score - y.score); let win = null;
+    for (const c of C) { let p = buildPlan(a, c, W, pr, F), adj = a.days.map(() => 0), cc = c; for (let k = 0; k < 3 && p.cut.some((x) => x > 3 || x < -6); k++) { adj = adj.map((x, i) => clamp(x + (p.cut[i] > 3 || p.cut[i] < -6 ? p.cut[i] - 1 : 0), -15, a.min * 0.6)); const c2 = Object.assign(planRoles(c.T, a.days, a, RV, W, pr, adj), { T: c.T }), p2 = buildPlan(a, c2, W, pr, F); if (p2.loss < p.loss) p = p2; else p.cut = p2.cut; if (p !== p2 && k) break; } delete p.cut; const bad = p.audit.filter((x) => !x.ok), sc = bad.filter((x) => x.hard).length * 100 + bad.filter((x) => !x.hard).length * 0.6 + p.loss + (n > 1 ? MBIG.filter((m) => !F.lim.includes(m) && !a.less.includes(MGR[m]) && freqOf(Object.values(p.ses).map((x) => sesVol(x, p.slots)))[m] < 2).length * 0.45 : 0); if (!win || sc < win.sc) win = { p, sc, c }; if (!bad.length) break; }
+    const p = win.p; p.fit = F.fit; p.lim = F.lim; p.split = spName(win.c.T); p.tried = C.map((c) => [spName(c.T), +c.score.toFixed(2)]); p.why = whyFor(a, p); return p;
+  } finally { rolePool.memo = null; }
+}
+function buildPlan(a, c, W, pr, F) {
+  const n = a.days.length, slots = {}, ses = {}, tpl = {}, st = { all: new Set(), def: new Set(), ses: new Set(), miss: [], hold: new Set() }, hk = new Set(a.kit), maxD = a.lvl === 'start' || a.senior || a.gentle ? 4 : 6, lims = {}, cut = [];
+  a.days.forEach((d, i) => { const home = a.homeDays.includes(d), kit = home ? hk : GYMKIT; for (const r of c.L[i].slice(0, 3)) { const f = rolePool(r, a, kit, home).find((x) => !st.hold.has(x[1])); if (f && ROLE[r].k === 'main') st.hold.add(f[1]); } });
+  a.days.forEach((d, i) => { const key = LETS[i], tp = TPLS[c.T[i]], home = a.homeDays.includes(d), lim = i >= maxD ? Math.min(a.min, 35) : a.min; lims[key] = lim;
+    const S0 = buildSes(key, c.L[i], tp, a, st, home ? hk : GYMKIT, home, slots); cut.push(Math.round(mainMin(S0, slots) - lim)); trimSes(S0, slots, lim); if (S0.main.flat().length < 3) st.miss.push(key + ':za mało'); S0.groups = [...new Set(S0.main.flat().map((sl) => ROLE[slots[sl].role].g))]; S0.title = titleOf(S0, slots, tp.t); ses[key] = S0; tpl[d] = key; });
+  const loss = tuneSets(ses, slots, a, W, pr, lims); for (const k in ses) { trimSes(ses[k], slots, lims[k]); ses[k].note = noteFor(ses[k], slots, a, ses[k].kind === 'home'); }
+  const rest = [1, 2, 3, 4, 5, 6, 0].filter((d) => !(d in tpl)); let pool = a.swim ? Math.min(a.swim, rest.length) : 0, mob = a.posture.length || a.pain.length || a.pnow.length || a.job === 'sit' ? 1 : 0;
+  rest.forEach((d) => { if (pool > 0) { tpl[d] = 'pool'; pool--; } else if (mob > 0) { tpl[d] = 'mob'; mob--; } else tpl[d] = 'off'; });
+  const p = { type: 'gen', v: 2, made: TODAY, ans: a, ses, slots, tpl, miss: st.miss, W, fit: F.fit, lim: F.lim, loss: +loss.toFixed(3), days: n }; p.vol = planVol(p); p.mv = planMV(p); p.audit = auditPlan(p); p.cut = cut; return p;
+}
+function titleOf(S0, slots, t0) { const g = {}; S0.main.flat().forEach((sl) => { const r = ROLE[slots[sl].role]; g[r.g] = (g[r.g] || 0) + slots[sl].o[0][1]; }); const L = Object.entries(g).sort((x, y) => y[1] - x[1]).map((x) => x[0]), pre = t0.split(':')[0]; if (!L.length) return t0; const nm = { back: 'plecy', chest: 'klatka', shoulder: 'barki', arms: 'ręce', abs: 'brzuch', legs: 'nogi' }; if (pre === 'Dół') { const h = S0.main.flat().slice(0, 1).map((sl) => slots[sl].role)[0]; return 'Dół: ' + (['hinge', 'glute', 'kflex'].includes(h) ? 'tył uda i pośladki' : 'przód uda i brzuch'); } return pre + ': ' + L.slice(0, 2).map((x) => nm[x]).join(' i '); }
+
+// ===== prognoza sylwetki i celu: szacunek z przedziałem, tylko dla dorosłych (test: qa/goal_qa.js) =====
+// Źródła założeń: Benito i in. 2020 (przeciętnie ok. 1,5 kg mięśni w badaniach u mężczyzn), spadek masy 0,5–1% tygodniowo i białko ok. 1,6–2 g/kg (Refalo, Iraki i in.).
+const BF_FLOOR = { m: 10, f: 18 };
+function bfOf(d) { if (window.E3 && E3.AV && E3.AV.bodyFat) return E3.AV.bodyFat(d).bf; const f = d.sex === 'f', bmi = d.w / (d.h / 100) ** 2; return clamp(d.bf > 2 ? d.bf : 1.2 * bmi + 0.23 * (d.age || 25) - (f ? 0 : 10.8) - 5.4, f ? 10 : 4, 55); }
+const kgRange = (h) => [Math.ceil(18.5 * (h / 100) ** 2), Math.floor(40 * (h / 100) ** 2)];
+// q: {sex, age, h, w, bf, goal, lvl, tw, rec (0–2), fit (0–1), prot, days, back2}; zwraca tydzień po tygodniu masę, mięśnie (beztłuszczowe), tłuszcz i przedział
+function forecast(q, weeks) {
+  const f = q.sex === 'f', fl = BF_FLOOR[f ? 'f' : 'm'], H2 = (q.h / 100) ** 2, minW = 18.5 * H2, tw = q.tw ? (q.tw > q.w && q.tw < minW ? q.tw : clamp(q.tw, minW, Math.max(q.w, 40 * H2))) : 0, base = { start: 0.6, mid: 0.3, pro: 0.12 }[q.lvl] || 0.3, ageK = q.age >= 60 ? 0.6 : q.age >= 45 ? 0.75 : q.age >= 35 ? 0.9 : 1;
+  const k = base * (f ? 0.55 : 1) * ageK * (1 - 0.15 * (q.rec || 0)) * (0.55 + 0.45 * clamp(q.fit == null ? 0.8 : q.fit, 0, 1)) * ({ low: 0.7, mid: 0.9, good: 1 }[q.prot] || 0.9) * (q.days <= 1 ? 0.6 : q.days === 2 ? 0.85 : 1) * (q.back2 && q.lvl !== 'start' ? 1.3 : 1);
+  let w = q.w, fat = q.w * q.bf / 100, hit = tw && Math.abs(tw - w) < 0.5 ? 0 : null, stop = ''; const dir0 = tw ? Math.sign(Math.round((tw - w) * 2)) : q.goal === 'redukcja' ? -1 : q.goal === 'masa' ? 1 : 0, out = [{ t: 0, w, fat, lean: w - fat, bf: q.bf, lo: w, hi: w }], N = Math.max(weeks, 1);
+  for (let t = 1; t <= N; t++) {
+    const bf = fat / w * 100, decay = Math.exp(-t / 70); let dir = hit != null || stop ? 0 : dir0, dL = k / 4.345 * decay, dF = 0;
+    if (dir < 0) { const over = bf - fl, r = clamp(0.3 + over * 0.028, 0.25, 0.7) / 100 * w; if (over <= 0.3 || w - r * 1.1 < minW) { stop = over <= 0.3 ? 'bf' : 'bmi'; dir = 0; } else { dL *= bf > (f ? 32 : 24) ? 0.55 : 0.2; dL -= r * clamp(0.16 - over * 0.006, 0.03, 0.14); dF = -(r + dL); } }
+    if (dir > 0) { const r = { start: 0.28, mid: 0.2, pro: 0.12 }[q.lvl] / 100 * w * (f ? 0.75 : 1), cap = f ? 32 : 22; if (bf > cap && !tw) { stop = 'top'; dir = 0; } else dF = Math.max(r * 0.35, r - dL); }
+    if (!dir) { dL *= 0.6; dF = bf > fl + 2 ? -dL * (dir0 === 0 ? 1 : 0.9) : 0; }
+    let nw = w + dL + dF; if (tw && dir && (tw - nw) * dir <= 0) { const s = (tw - w) / (nw - w || 1); dL *= s; dF *= s; nw = tw; hit = t; }
+    w = nw; fat = Math.max(w * fl / 100 * (bf < fl ? bf / fl : 1), fat + dF); const ch = Math.abs(w - q.w), un = 0.4 + ch * 0.35 + t * 0.012; out.push({ t, w, fat, lean: w - fat, bf: fat / w * 100, lo: Math.min(w, Math.max(minW, w - un)), hi: w + un });
+  }
+  return { L: out, hit, stop, dir: dir0, tw };
+}
+// obwody idą za zmianą tłuszczu i mięśni; tylko te, które ktoś zmierzył
+function bodyAt(d, p0, p) {
+  const dF = p.fat - p0.fat, dL = p.lean - p0.lean, k = { waist: [1.05, 0.05], hips: [0.7, 0.25], chest: [0.55, 0.9], neck: [0.2, 0.18], arm: [0.16, 0.42], thigh: [0.38, 0.5], calf: [0.12, 0.16] }, o = Object.assign({}, d, { w: +p.w.toFixed(2), bf: +p.bf.toFixed(1) });
+  for (const m in k) if (d[m]) o[m] = +(d[m] + dF * k[m][0] + dL * k[m][1]).toFixed(1); return o;
+}
+const goalOK = () => !isYouth() && num(S.prof.h) >= 120 && lastM('w') > 0;
+const HZN = { 12: '3 mies.', 24: '6 mies.', 52: 'Rok' };
+function goalQ(a, fit) { const d = avData(); return { sex: d.sex, age: d.age, h: d.h, w: d.w, bf: bfOf(d), goal: a.goal, lvl: a.lvl, tw: num(a.tw), rec: (a.sleep === 'low' ? 1 : 0) + (a.stress === 'high' ? 0.6 : 0), fit, prot: a.prot, days: a.days.length, back2: num(a.brk) >= 8 }; }
+// propozycje wagi z wybranej sylwetki
+const LOOKS = { lean: ['Szczupła', 'wyraźniejszy brzuch, mniejsza waga'], ath: ['Atletyczna', 'więcej mięśni i mniej tłuszczu'], big: ['Muskularna', 'wyraźnie więcej masy'], same: ['Jak teraz', 'ta sama waga, lepsza sprawność'] };
+function lookW(look, q, wk) { const f = q.sex === 'f', g = forecast(Object.assign({}, q, { tw: 0, goal: look === 'big' ? 'masa' : 'zdrowie' }), wk), lean = g.L[wk].lean, [lo, hi] = kgRange(q.h); if (look === 'same') return Math.round(q.w); if (look === 'big') return Math.round(clamp(g.L[wk].w, lo, hi)); return Math.round(clamp(lean / (1 - (look === 'lean' ? (f ? 21 : 12) : f ? 24 : 15) / 100), lo, Math.max(q.w, lo))); }
+// ---------- interaktywny model: suwak czasu, porównanie z dziś ----------
+const goalViewHtml = (hz) => `<div class="avbox gv"><div class="avv" id="gvv"></div><div class="avviews">${[['18', 'Przód'], ['90', 'Bok'], ['198', 'Tył']].map(([v, n], i) => `<button type="button" class="chip${i ? '' : ' on'}" data-gy="${v}">${n}</button>`).join('')}</div></div><label class="sld gsl"><span id="gvt"></span><input type="range" id="gvr" min="0" max="${hz}" step="1" value="${hz}" aria-label="Tydzień prognozy"></label><div class="seg gseg"><button type="button" data-gt="0">Dziś</button><button type="button" data-gt="1" class="on">Przy celu</button></div><div id="gvi"></div>`;
+function goalMount(root, ent, get) { // get(): {q, hz}; zwraca funkcję odświeżenia
+  let V3 = null, tm = 0, T = null, F = null, d0 = null, hz = 24, touched = 0; const el = (s) => $(s, root);
+  if (can3d && XS._av) { V3 = avViewer(el('#gvv')); ent.viewer = V3; } else el('.gv').remove();
+  const wkN = (t) => (!t ? 'Dziś' : t < 9 ? `Za ${t} ${pl(t, 'tydzień', 'tygodnie', 'tygodni')}` : `Za ok. ${fmt(t / 4.345, 0)} mies.`);
+  const show = (now) => {
+    const t = Math.min(T, hz), p = F.L[t], p0 = F.L[0]; el('#gvt').textContent = wkN(t); el('#gvr').value = t; $$('[data-gt]', root).forEach((b) => b.classList.toggle('on', b.dataset.gt === (t ? '1' : '0') && (t === 0 || t === end()))); const dl = p.lean - p0.lean, df = p.fat - p0.fat, sg = (x) => (Math.abs(x) < 0.05 ? '0' : (x > 0 ? '+' : '−') + fmt(Math.abs(x), 1));
+    el('#gvi').innerHTML = `<div class="avst"><span><b class="num">${fmt(p.w, 1)}</b>kg</span><span><b class="num">~${fmt(p.bf, 0)}%</b>tłuszczu</span><span><b class="num">${sg(dl)}</b>kg bez tłuszczu</span><span><b class="num">${sg(df)}</b>kg tłuszczu</span></div>` + goalChart(F, t, hz) + `<p class="gt">${goalText(F, hz)}</p>`;
+    clearTimeout(tm); if (V3) tm = setTimeout(() => { E3.AV.set(bodyAt(d0, p0, p)).then(() => { if (document.body.contains(root)) V3._kick(true); }).catch(() => { }); }, now ? 0 : 90);
+  };
+  const end = () => (F.hit != null && F.hit > 0 ? Math.min(F.hit, hz) : hz);
+  const upd = () => { T = null; touched = 0; const g = get(); hz = g.hz; F = forecast(g.q, hz); d0 = avData(null, { bf: g.q.bf }); el('#gvr').max = hz; if (T == null || !touched) T = end(); T = Math.min(T, hz); show(); };
+  root.addEventListener('input', (e) => { if (e.target.id === 'gvr') { T = +e.target.value; touched = 1; show(); } });
+  root.addEventListener('click', (e) => { const b = e.target.closest('[data-gt],[data-gy]'); if (!b) return; haptic(); if (b.dataset.gt) { T = b.dataset.gt === '1' ? end() : 0; touched = b.dataset.gt === '1' ? 0 : 1; show(1); } else if (V3) { V3.yaw = +b.dataset.gy; V3.camA = null; V3._kick(true); $$('[data-gy]', root).forEach((x) => x.classList.toggle('on', x === b)); } });
+  upd(); return upd;
+}
+function goalChart(F, t, hz) { const L = F.L.slice(0, hz + 1), W = 320, H = 92, lo = Math.min(...L.map((p) => p.lo)) - 0.5, hi = Math.max(...L.map((p) => p.hi)) + 0.5, X = (i) => 6 + i / hz * (W - 12), Y = (v) => 8 + (hi - v) / (hi - lo) * (H - 16), ln = (f) => L.map((p, i) => `${X(i).toFixed(1)},${Y(f(p)).toFixed(1)}`); const tw = F.tw && F.tw > lo && F.tw < hi ? `<line x1="6" x2="${W - 6}" y1="${Y(F.tw)}" y2="${Y(F.tw)}" class="gc-t"/>` : '';
+  return `<svg class="gc" viewBox="0 0 ${W} ${H}" role="img" aria-label="Prognoza masy ciała"><polygon points="${ln((p) => p.hi).concat(ln((p) => p.lo).reverse()).join(' ')}"/>${tw}<polyline points="${ln((p) => p.w).join(' ')}"/><circle cx="${X(t)}" cy="${Y(L[t].w)}" r="5"/></svg><div class="bmil"><span>dziś ${fmt(L[0].w, 1)} kg</span><span>${{ 12: '3 mies.', 24: '6 mies.', 52: 'rok' }[hz] || ''} ${fmt(L[hz].lo, 0)}–${fmt(L[hz].hi, 0)} kg</span></div>`; }
+function goalText(F, hz) {
+  let s;
+  if (F.tw && F.hit === 0) s = 'Waga zostaje, zmienia się skład ciała.'; else if (F.tw && F.hit) s = `${fmt(F.tw, 1)} kg w bezpiecznym tempie to ok. ${F.hit < 9 ? F.hit + ' ' + pl(F.hit, 'tydzień', 'tygodnie', 'tygodni') : fmt(F.hit / 4.345, 0) + ' mies.'}`.replace(/\.?$/, '.'); else if (F.tw && F.stop) s = `Zatrzymuję prognozę wcześniej, bo dalszy spadek byłby niezdrowy.`; else if (F.tw) { const m = forecastTo(F); s = `W tym czasie nie da się bezpiecznie dojść do ${fmt(F.tw, 1)} kg.` + (m ? ` Realnie zajmie to ok. ${fmt(m / 4.345, 0)} mies.` : ''); } else s = 'Bez wagi docelowej pokazuję typowy efekt.';
+  return `${s} To szacunek z badań przy regularnym treningu, śnie i jedzeniu, a nie obietnica.`;
+}
+const forecastTo = (F) => { const L = F.L, n = L.length - 1, r = (L[n].w - L[0].w) / n; return r && (F.tw - L[0].w) * r > 0 ? Math.min(260, Math.round((F.tw - L[0].w) / r)) : 0; };
+function goalSheet() { // z Profilu: ta sama prognoza na aktualnych pomiarach i ułożonym planie
+  if (!goalOK()) { toast('Prognoza sylwetki jest dla dorosłych z podaną wagą i wzrostem', 'warn'); return; } const a = Object.assign({ goal: 'zdrowie', lvl: 'mid', days: [1, 3, 5] }, S.plan ? S.plan.ans : {}, { tw: S.prof.tw }); if (!S.plan) a.goal = 'masa', a.days = Object.values(S.tpl).filter(isTrain); let hz = num(a.hz) in HZN ? num(a.hz) : 24;
+  const sh = openSheet(`<div class="chips g3" style="margin-bottom:12px">${Object.entries(HZN).map(([v, n]) => `<button type="button" class="chip big${+v === hz ? ' on' : ''}" data-ghz="${v}">${n}</button>`).join('')}</div>` + goalViewHtml(hz), { full: true, title: 'Sylwetka przy celu', onClose: () => { avPrev = ''; avRefresh(); } }), ent = stack.find((x) => x.sh === sh);
+  const upd = goalMount(sh, ent, () => ({ q: goalQ(a, S.plan && S.plan.fit), hz })); sh.addEventListener('click', (e) => { const b = e.target.closest('[data-ghz]'); if (!b) return; hz = +b.dataset.ghz; $$('[data-ghz]', sh).forEach((x) => x.classList.toggle('on', x === b)); haptic(); upd(); });
 }
 
 // ===== powłoka: karty, arkusze, komunikaty, dźwięk, figury, mapa mięśni =====
@@ -1955,7 +2160,7 @@ function goalHtml() {
   if (t && w) { const s0 = pts[0][1], all = t - s0, pr = Math.abs(all) < 0.3 ? 1 : clamp((w - s0) / all, 0, 1), left = Math.abs(t - w), hit = all >= 0 ? w >= t : w <= t; h += `<div class="gbar"><i style="width:${(pr * 100).toFixed(1)}%"></i></div><div class="bmil"><span>${fmt(s0, 1)} kg</span><span>${hit ? 'cel osiągnięty' : 'zostało ' + fmt(left, 1) + ' kg'}</span><span>${fmt(t, 1)} kg</span></div>`;
     if (!hit && r && Math.sign(r) === Math.sign(t - w) && Math.abs(r) > 0.04) { const wk = left / Math.abs(r); if (wk < 104) { const d = addD(parseD(TODAY), Math.round(wk * 7)); h += `<p class="foot" style="margin:10px 0 0">Przy obecnym tempie cel wypada ok. ${d.getDate()} ${MN[d.getMonth()]} ${d.getFullYear()}.</p>`; } } }
   if (r != null) h += `<p class="gt"><b class="num">${r > 0 ? '+' : ''}${fmt(r, 2)} kg/tydz.</b> ${rateTxt(r, w)}</p>`; else h += `<p class="foot" style="margin:10px 0 0">${pts.length ? 'Po trzech pomiarach z co najmniej 10 dni pokażę tempo zmian i ocenę względem celu.' : 'Zapisz wagę, a pokażę trend względem Twojego celu.'}</p>`;
-  return h + (isYouth() ? '' : `<div class="inrow" style="margin-top:12px"><label for="tw-in" style="flex:1;color:var(--t2);font-size:14px">Waga docelowa</label><input class="inp" id="tw-in" style="flex:0 0 110px;height:42px" type="text" inputmode="decimal" placeholder="kg" value="${esc(S.prof.tw || '')}"></div>`) + '</div>';
+  return h + (isYouth() ? '' : `<div class="inrow" style="margin-top:12px"><label for="tw-in" style="flex:1;color:var(--t2);font-size:14px">Waga docelowa</label><input class="inp" id="tw-in" style="flex:0 0 110px;height:42px" type="text" inputmode="decimal" placeholder="kg" value="${esc(S.prof.tw || '')}"></div>` + (goalOK() && !S.prof.hold && can3d ? `<button type="button" class="btn sec2 sm2" data-act="goalview" style="margin-top:12px;width:100%">${icon('user')}Zobacz sylwetkę przy celu</button>` : '')) + '</div>';
 }
 function adherence(weeks) { let pl0 = 0, dn = 0; for (let i = 1; i <= weeks * 7; i++) { const ds = ymd(addD(parseD(TODAY), -i)); if (ds < S.inst || ds < S.start) continue; const s = sesOn(ds), any = Object.values(S.logs).some((L) => L.d === ds && isTrain(L.s) && isDone(L)); if (isTrain(s)) pl0++; if (any) dn++; } return pl0 ? Math.min(1, dn / pl0) : null; }
 const LIFTS = { hpress: 'Wyciskanie w poziomie', vpress: 'Wyciskanie nad głowę', squat: 'Przysiad', hinge: 'Martwy ciąg lub zawias', hpull: 'Wiosłowanie', vpull: 'Ściąganie drążka' };
@@ -2162,16 +2367,29 @@ function fitHtml() {
 }
 
 // ===== wywiad startowy: dane, awatar, zdrowie, preferencje, plan =====
-const PARQ = { heart: 'Choroba serca, udar, bardzo wysokie ciśnienie albo zalecenie ćwiczeń tylko pod kontrolą lekarza', chest: 'Ból w klatce piersiowej w spoczynku lub przy wysiłku', faint: 'Omdlenia lub utrata równowagi z powodu zawrotów głowy w ostatnim roku', surg: 'Operacja, złamanie albo poważny uraz w ostatnich 6 miesiącach', radi: 'Ból promieniujący do ręki lub nogi, drętwienie albo osłabienie kończyny', preg: 'Ciąża albo poród w ostatnich 6 miesiącach', med: 'Inna przewlekła choroba lub leki, które mogą wpływać na bezpieczeństwo ćwiczeń' };
+const PARQ = { heart: 'Choroba serca, udar, bardzo wysokie ciśnienie albo zalecenie ćwiczeń tylko pod kontrolą lekarza', chest: 'Ból w klatce piersiowej w spoczynku lub przy wysiłku', faint: 'Omdlenia lub utrata równowagi z powodu zawrotów głowy w ostatnim roku', surg: 'Operacja, złamanie albo poważny uraz w ostatnich 6 miesiącach', radi: 'Ból promieniujący do ręki lub nogi, drętwienie albo osłabienie kończyny', preg: 'Ciąża albo poród w ostatnich 6 miesiącach', med: 'Inna choroba lub leki spoza listy na dole, które mogą wpływać na bezpieczeństwo ćwiczeń' };
 const DORD = [1, 2, 3, 4, 5, 6, 0];
 let WZ = null; // {i, D, el, viewer, ent}
-const WDEF = () => ({ goal: 'masa', lvl: 'start', days: [1, 3, 5], min: 60, place: 'gym', homeDays: [], kit: [], pain: [], pnow: [], posture: [], prio: [], less: [], hate: [], like: [], ban: [], pace: 'mid', sleep: 'mid', stress: 'mid', job: 'sit', swim: 0, press: 0, quiet: 0, flags: [], none: 0, doc: 0, adult: 0, tw: '' });
-const steps = () => ['you', 'meas', 'ava', 'goal', 'health', 'pain', 'when', ...(WZ.D.place === 'gym' ? [] : ['kit']), 'focus', 'life', 'sum'];
+const WDEF = () => ({ goal: 'masa', lvl: 'start', days: [1, 3, 5], min: 60, place: 'gym', homeDays: [], kit: [], pain: [], pnow: [], posture: [], prio: [], less: [], hate: [], like: [], ban: [], pace: 'mid', sleep: 'mid', stress: 'mid', job: 'sit', swim: 0, press: 0, quiet: 0, flags: [], none: 0, doc: 0, adult: 0, tw: '', prioM: [], cond: [], ag: {}, pi: {}, test: {}, eqL: [], reps: 'mix', look: '', hz: 24, sportD: 0, brk: 0, prot: 'mid' });
+const steps = () => ['you', 'meas', 'ava', 'goal', 'exp', 'health', 'pain', 'when', ...(WZ.D.place === 'gym' ? [] : ['kit']), 'focus', 'taste', 'life', ...(goalOK() && !WZ.D.flags.includes('preg') ? ['vis'] : []), ...(clashes().length ? ['chk'] : []), 'sum'];
+const needDoc = () => WZ.D.flags.length || WZ.D.pnow.some((k) => num(WZ.D.pi[k]) >= 3);
+// odpowiedzi, które się wykluczają: [opis, przycisk, naprawa]
+function clashes() {
+  const D = WZ.D, w = lastM('w'), t = num(D.tw), n = D.days.length, m = num(D.min), out = [], add = (a, b, f) => out.push([a, b, f]);
+  if (goalOK() && t && w) { if (D.goal === 'masa' && t < w - 0.5) add(`Cel to budowa mięśni, a waga docelowa (${fmt(t, 1)} kg) jest niższa od obecnej.`, 'Zmień cel na redukcję', () => { D.goal = 'redukcja'; }); if (D.goal === 'redukcja' && t > w + 0.5) add(`Cel to redukcja, a waga docelowa (${fmt(t, 1)} kg) jest wyższa od obecnej.`, 'Zmień cel na budowę mięśni', () => { D.goal = 'masa'; }); }
+  if (goalOK() && D.goal === 'masa' && !t && bfOf(avData()) > (S.prof.sex === 'f' ? 36 : 27)) add('Przy obecnej ilości tkanki tłuszczowej więcej da najpierw redukcja z treningiem siłowym. Mięśnie na początku i tak rosną.', 'Zacznij od redukcji', () => { D.goal = 'redukcja'; });
+  if (D.lvl === 'start' && n >= 5) add(`Zaczynasz i chcesz trenować ${n} razy w tygodniu. Na start 3 treningi dają podobny efekt i dużo mniejsze ryzyko przeciążenia.`, 'Zostaw 3 dni', () => { const d = D.days.map(Number).sort((a, b) => (a + 6) % 7 - (b + 6) % 7), k = [0, Math.floor((n - 1) / 2), n - 1].map((i) => d[i]); D.days = k; D.homeDays = D.homeDays.filter((x) => k.includes(x)); });
+  if (n >= 4 && (D.sleep === 'low') && D.stress === 'high') add('Śpisz poniżej 6 godzin i masz dużo stresu, a planujesz dużo treningów. Ciało może nie nadążyć z regeneracją.', 'Skróć do 45 minut', () => { D.min = 45; });
+  if (n === 1 && ['masa', 'sila'].includes(D.goal)) add('Jeden trening w tygodniu słabo buduje mięśnie i siłę. Drugi dzień daje największą różnicę ze wszystkich zmian.', 'Dodaj drugi dzień', () => { D.days = [D.days[0], (num(D.days[0]) + 3) % 7]; });
+  if (m <= 30 && n <= 2 && D.goal === 'masa') add('Dwa krótkie treningi to za mało czasu na pełną objętość dla masy.', 'Wydłuż do 45 minut', () => { D.min = 45; });
+  if (D.reps === 'heavy' && (D.lvl === 'start' || isYouth())) add('Małe liczby powtórzeń z dużym ciężarem zostawiam na później. Najpierw technika.', 'Rozumiem, zakres mieszany', () => { D.reps = 'mix'; });
+  return out;
+}
 const wq = (t, s) => `<h2 class="wt">${t}</h2>${s ? `<p class="lead">${s}</p>` : ''}`;
 const cg = (n, w) => (n > 1 && n <= 7 && w ? ' g' + n : ' fl'); // krótkie opcje w równych kolumnach
 const short = (o) => { const N = Object.keys(o).length, m = Math.max(...Object.values(o).map((x) => String(x).length)); return m * N <= 30 && m <= 32 / N; };
 const w1 = (k, o, cls) => `<div class="chips${cg(Object.keys(o).length, short(o))} ${cls || ''}">${Object.entries(o).map(([v, n]) => `<button type="button" class="chip big${String(WZ.D[k]) === v ? ' on' : ''}" data-w1="${k}" data-v="${v}">${n}</button>`).join('')}</div>`;
-const wm = (k, o, dis) => `<div class="chips${k === 'days' ? ' g7' : ''}">${Object.entries(o).map(([v, n]) => `<button type="button" class="chip big${WZ.D[k].map(String).includes(v) ? ' on' : ''}" data-wm="${k}" data-v="${v}"${dis && dis.includes(v) ? ' disabled' : ''}>${n}</button>`).join('')}</div>`;
+const wm = (k, o, dis) => `<div class="chips${k === 'days' ? ' g7' : ''}">${Object.entries(o).map(([v, n]) => `<button type="button" class="chip big${WZ.D[k].map(String).includes(v.trim()) ? ' on' : ''}" data-wm="${k}" data-v="${v}"${dis && dis.includes(v) ? ' disabled' : ''}>${n}</button>`).join('')}</div>`;
 const wcard = (k, o) => Object.entries(o).map(([v, [n, s]]) => `<button type="button" class="opt${String(WZ.D[k]) === v ? ' on' : ''}" data-w1="${k}" data-v="${v}"><span class="dt"><b>${n}</b><small>${s}</small></span><span class="rad"></span></button>`).join('');
 const wl = (t, s) => `<label class="ol wl">${t}${s ? `<small>${s}</small>` : ''}</label>`;
 const wck = (k, v, n) => `<button type="button" class="opt chk${(k === 'flags' ? WZ.D.flags.includes(v) : WZ.D[k]) ? ' on' : ''}" data-wc="${k}" data-v="${v || ''}"><span class="rad"></span><span class="dt"><b>${n}</b></span></button>`;
@@ -2181,35 +2399,61 @@ const WSTEP = {
     `<div class="pgrid"><div>${wl('Wiek')}<input class="inp" data-wp="a" type="text" inputmode="numeric" value="${esc(S.prof.a || '')}" placeholder="lat"></div><div>${wl('Wzrost')}<input class="inp" data-wp="h" type="text" inputmode="decimal" value="${esc(S.prof.h || '')}" placeholder="cm"></div><div>${wl('Masa')}<input class="inp" data-wb="w" type="text" inputmode="decimal" value="${lastM('w') ? esc(fmt(lastM('w'))) : ''}" placeholder="kg"></div></div><div id="w-adult">${isYouth() ? wck('adult', '', 'Rodzic lub opiekun wie, że zaczynam trenować') : ''}</div>` + (WZ.redo ? '' : `<div class="walt"><button type="button" data-ws="code">Mam kod planu</button><label>Wczytaj kopię z pliku<input type="file" accept="application/json,.json" id="imp" class="sr"></label></div>` + (ACC ? `<p class="wacc">${esc(ACC.email || '')} · <button type="button" data-ws="out">Wyloguj</button></p>` : '')),
   meas: () => wq('Obwody ciała', 'Opcjonalne, ale to one sprawiają, że awatar naprawdę Cię przypomina. Najwięcej dają pas i szyja. Możesz dodać je później.') + Object.entries(MF).map(([k, m]) => `<div class="mf"><label>${m[0]}<small>${m[1]}</small></label><div class="inrow"><input class="inp" data-wb="${k}" type="text" inputmode="decimal" value="${lastM(k) ? esc(fmt(lastM(k))) : ''}" placeholder="–"><span>cm</span></div></div>`).join(''),
   ava: () => wq('Twój awatar', 'Powstał z Twoich danych. Dopasuj wygląd. Ta postać będzie pokazywać wszystkie ćwiczenia.') + '<div id="w-av"></div>',
-  goal: () => wq('Cel i doświadczenie') + wcard('goal', { masa: ['Budowa mięśni', 'Więcej masy mięśniowej i lepsza sylwetka'], redukcja: ['Redukcja', 'Mniej tkanki tłuszczowej, zachowane mięśnie'], sila: ['Siła', 'Większe ciężary w głównych bojach'], zdrowie: ['Zdrowie i sprawność', 'Plecy, stawy, postawa, energia na co dzień'], kondycja: ['Kondycja', 'Wydolność i siła w jednym'] }).replace('data-v="redukcja"', isYouth() || lastM('w') / (num(S.prof.h) / 100) ** 2 < 18.5 ? 'data-v="redukcja" disabled' : 'data-v="redukcja"') + (isYouth() ? '' : wl('Waga docelowa', 'opcjonalnie') + `<div class="inrow"><input class="inp" data-wd="tw" type="text" inputmode="decimal" value="${esc(WZ.D.tw || '')}" placeholder="np. 78"><span style="color:var(--t2)">kg</span></div>`) + wl('Doświadczenie na siłowni') + wcard('lvl', { start: ['Zaczynam', 'Do ok. 6 miesięcy regularnych treningów'], mid: ['Średnie', 'Znam technikę głównych ćwiczeń, ok. 6 miesięcy do 2–3 lat'], pro: ['Duże', 'Ponad 2–3 lata regularnie, pewna technika z dużym ciężarem'] }),
-  health: () => wq('Zdrowie', 'Zaznacz wszystko, co Cię dotyczy. To zwykłe pytania przed rozpoczęciem ćwiczeń. Odpowiedzi służą tylko do ułożenia planu.') + Object.entries(PARQ).filter(([k]) => k !== 'preg' || S.prof.sex === 'f').map(([k, n]) => wck('flags', k, n)).join('') + wck('none', '', '<span style="color:var(--ok)">Nic z powyższych</span>') + `<div id="w-doc">${docHtml()}</div>` + wl('Leczone nadciśnienie?', 'pominę pozycje głową w dół i długie wstrzymywanie') + w1('press', { 0: 'Nie', 1: 'Tak' }),
-  pain: () => wq('Wrażliwe miejsca', 'Ćwiczenia, które mocno je obciążają, znikną z planu, zamienników i rozgrzewki.') + wl('Boli mnie teraz', 'kilka ostatnich dni') + wm('pnow', PAIN) + wl('Wraca co jakiś czas albo po starym urazie') + wm('pain', PAIN) + wl('Postawa', 'jeśli rozpoznał ją specjalista albo wyraźnie ją widzisz') + wm('posture', { lord: 'Pogłębiona lordoza lędźwiowa', kyph: 'Zaokrąglone plecy, wysunięte barki' }) + `<div class="note err" style="margin-top:16px">${icon('warn')}<div><b>Kiedy do specjalisty</b>Silny, narastający lub nocny ból, obrzęk, drętwienie albo ból promieniujący pokaż lekarzowi lub fizjoterapeucie przed treningiem.</div></div>`,
+  goal: () => wq('Co jest najważniejsze?') + wcard('goal', { masa: ['Budowa mięśni', 'Więcej masy mięśniowej i lepsza sylwetka'], redukcja: ['Redukcja', 'Mniej tkanki tłuszczowej, zachowane mięśnie'], sila: ['Siła', 'Większe ciężary w głównych bojach'], zdrowie: ['Zdrowie i sprawność', 'Plecy, stawy, postawa, energia na co dzień'], kondycja: ['Kondycja', 'Wydolność i siła w jednym'] }).replace('data-v="redukcja"', isYouth() || lastM('w') / (num(S.prof.h) / 100) ** 2 < 18.5 ? 'data-v="redukcja" disabled' : 'data-v="redukcja"'),
+  exp: () => wq('Twoje doświadczenie', 'Im dokładniej, tym lepiej dobiorę trudność ćwiczeń.') + wcard('lvl', { start: ['Zaczynam', 'Do ok. 6 miesięcy regularnych treningów'], mid: ['Średnie', 'Znam technikę głównych ćwiczeń, ok. 6 miesięcy do 2–3 lat'], pro: ['Duże', 'Ponad 2–3 lata regularnie, pewna technika z dużym ciężarem'] }) + wl('Przerwa w treningach', 'ostatnio bez siłowni') + w1('brk', { 0: 'Brak', 4: 'Do 2 mies.', 12: 'Dłuższa' }) + wl('Inny sport w tygodniu', 'np. piłka, bieganie, rower') + w1('sportD', { 0: 'Nie', 2: '1–2 razy', 4: '3+ razy' }) + wl('Krótki test ruchu', 'opcjonalnie, minuta na próbę bez rozgrzewki i bez bólu') + Object.entries(TESTQ).map(([k, [n, q]]) => tst(k, n, q)).join('') + tst('pus', 'Pompki', 'Zrobisz 5 pompek na podłodze, w pełnym zakresie?') + tst('pul', 'Podciąganie', 'Podciągniesz się 3 razy bez pomocy?'),
+  health: () => wq('Zdrowie', 'Zaznacz wszystko, co Cię dotyczy. To zwykłe pytania przed rozpoczęciem ćwiczeń. Odpowiedzi służą tylko do ułożenia planu.') + Object.entries(PARQ).filter(([k]) => k !== 'preg' || S.prof.sex === 'f').map(([k, n]) => wck('flags', k, n)).join('') + wck('none', '', '<span style="color:var(--ok)">Nic z powyższych</span>') + `<div id="w-doc">${docHtml()}</div>` + wl('Dopasuj plan do', 'choroby stabilne i pod kontrolą lekarza, jeśli dotyczą') + wm('cond', COND) + (WZ.D.cond.includes('htn') ? wck('flags', 'bp', 'Mimo leczenia ciśnienie bywa 160/90 lub wyższe') : ''),
+  pain: () => wq('Wrażliwe miejsca', 'Ćwiczenia, które mocno je obciążają, znikną z planu, zamienników i rozgrzewki.') + wl('Boli mnie teraz', 'kilka ostatnich dni') + wm('pnow', PAIN) + wl('Wraca co jakiś czas albo po starym urazie') + wm('pain', PAIN) + painMore() + wl('Postawa', 'jeśli rozpoznał ją specjalista albo wyraźnie ją widzisz') + wm('posture', { lord: 'Pogłębiona lordoza lędźwiowa', kyph: 'Zaokrąglone plecy, wysunięte barki' }) + `<div class="note err" style="margin-top:16px">${icon('warn')}<div><b>Kiedy do specjalisty</b>Silny, narastający lub nocny ból, obrzęk, drętwienie albo ból promieniujący pokaż lekarzowi lub fizjoterapeucie przed treningiem.</div></div>`,
   when: () => wq('Kiedy i gdzie') + wl('Dni treningowe', 'najlepiej z przerwami, od 2 do 5 na początek') + wm('days', Object.fromEntries(DORD.map((d) => [' ' + d, DN[d]]))).replace(/data-v=" (\d)"/g, 'data-v="$1"') + wl('Czas jednego treningu', 'razem z rozgrzewką i rozciąganiem') + w1('min', { 30: '30 min', 45: '45 min', 60: '60 min', 75: '75 min', 90: '90 min' }) + wl('Miejsce') + w1('place', { gym: 'Siłownia', home: 'Dom', both: 'Jedno i drugie' }) + `<div id="w-hd">${hdHtml()}</div>` + wl('Basen', 'spokojne pływanie w dni wolne') + w1('swim', { 0: 'Nie', 1: '1 × tydz.', 2: '2 × tydz.' }),
   kit: () => wq('Sprzęt w domu', 'Zaznacz to, co masz. Bez sprzętu też się da: zostaną ćwiczenia z ciężarem ciała.') + wm('kit', KITN) + wl('Czy skoki i tupanie odpadają?', 'np. sąsiedzi pod Tobą') + w1('quiet', { 0: 'Mogę skakać', 1: 'Bez skoków' }),
-  focus: () => wq('Na czym Ci zależy') + wl('Chcę mocniej rozwinąć', 'do 2 partii') + wm('prio', PRNU()) + wl('Może być mniej', 'zostanie minimum dla równowagi') + wm('less', PRNU(), WZ.D.prio) + wl('Nie lubię', 'dobiorę coś innego') + wm('hate', HATE) + wl('Tempo treningu') + wcard('pace', { slow: ['Spokojne', 'Dłuższe przerwy, bez superserii'], mid: ['Normalne', 'Standardowe przerwy'], fast: ['Szybkie', 'Krótsze przerwy i ćwiczenia łączone w pary'] }),
-  life: () => wq('Regeneracja', 'Od niej zależy, ile serii Ci się opłaca.') + wl('Sen') + w1('sleep', { low: 'Poniżej 6 h', mid: '6–7 h', good: 'Powyżej 7 h' }) + wl('Stres') + w1('stress', { low: 'Mały', mid: 'Średni', high: 'Duży' }) + wl('Praca lub szkoła') + w1('job', { sit: 'Siedząca', walk: 'Dużo chodzę', hard: 'Fizyczna' }),
+  focus: () => wq('Na czym Ci zależy') + wl('Chcę mocniej rozwinąć', 'do 3 mięśni, stuknij na sylwetce lub liście') + musMap() + wm('prioM', Object.fromEntries(MM.map((m) => [m, cap1(MMN[m])]))) + wl('Może być mniej', 'zostanie minimum dla równowagi') + wm('less', PRNU(), uniq(WZ.D.prioM.map((m) => MGR[m]))),
+  taste: () => wq('Twój styl treningu', 'Plan, który lubisz, łatwiej utrzymać.') + tasteCards() + wl('Unikaj', 'dobiorę coś innego') + wm('hate', HATE) + wl('Tempo treningu') + wcard('pace', { slow: ['Spokojne', 'Dłuższe przerwy, bez superserii'], mid: ['Normalne', 'Standardowe przerwy'], fast: ['Szybkie', 'Krótsze przerwy i ćwiczenia łączone w pary'] }) + wl('Najchętniej ćwiczę', 'opcjonalnie') + wm('eqL', { bb: 'Sztanga', db: 'Hantle', mach: 'Maszyny', cab: 'Wyciągi', kb: 'Kettlebell', bw: 'Ciężar ciała' }) + (isYouth() ? '' : wl('Powtórzenia') + w1('reps', { heavy: 'Ciężko, mało', mix: 'Mieszane', light: 'Lżej, dużo' })),
+  life: () => wq('Regeneracja', 'Od niej zależy, ile serii Ci się opłaca.') + wl('Sen') + w1('sleep', { low: 'Poniżej 6 h', mid: '6–7 h', good: 'Powyżej 7 h' }) + wl('Stres') + w1('stress', { low: 'Mały', mid: 'Średni', high: 'Duży' }) + wl('Praca lub szkoła') + w1('job', { sit: 'Siedząca', walk: 'Dużo chodzę', hard: 'Fizyczna' }) + wl('Białko w diecie', 'mięso, ryby, nabiał, jaja, strączki') + w1('prot', { low: 'Rzadko', mid: 'Codziennie', good: 'Dużo' }),
+  vis: () => wq('Zobacz swój cel', 'Wybierz kierunek, a model pokaże przewidywaną sylwetkę. Przesuń suwak czasu.') + visHtml(),
+  chk: () => wq('Sprawdźmy to razem', 'Te odpowiedzi nie do końca do siebie pasują. Możesz poprawić jednym stuknięciem albo zostawić po swojemu.') + clashes().map(([t, b], i) => `<div class="note why">${icon('info')}<div>${esc(t)}<button type="button" class="btn sec2 sm2" data-wfix="${i}" style="margin-top:10px;width:100%">${b}</button></div></div>`).join(''),
   sum: () => sumHtml()
 };
 const PRNU = () => Object.fromEntries(Object.entries(PRN).map(([k, n]) => [k, n[0].toUpperCase() + n.slice(1)]));
-const docHtml = () => (WZ.D.flags.length ? `<div class="note err" style="margin-top:12px">${icon('warn')}<div><b>Najpierw lekarz</b>Przy takiej odpowiedzi trening siłowy powinien najpierw zaakceptować lekarz. Ułożę plan, ale do tego czasu zostaną tylko dni ze spokojną mobilnością.</div></div>` + wck('doc', '', 'Mam już zgodę lekarza na trening siłowy') : '');
+const cap1 = (t) => t[0].toUpperCase() + t.slice(1);
+const tst = (k, n, q) => `<div class="tst"><div><b>${n}</b><small>${q}</small></div><div class="chips">${[[1, 'Tak'], [0, 'Nie']].map(([v, t]) => `<button type="button" class="chip big${WZ.D.test[k] === v ? ' on' : ''}" data-wt="${k}" data-v="${v}">${t}</button>`).join('')}</div></div>`;
+function painMore() { // siła bólu i ruchy, które go nasilają
+  const D = WZ.D, L = uniq(D.pnow.concat(D.pain)); return L.map((k) => { const A = AGG[k] || {}, on = D.ag[k] || []; return `<div class="card pmore"><b>${esc(PAIN[k])}</b>` + (D.pnow.includes(k) ? `<small>Jak mocno teraz?</small><div class="chips g3">${[[1, 'Lekko'], [2, 'Średnio'], [3, 'Mocno']].map(([v, n]) => `<button type="button" class="chip big${num(D.pi[k]) === v ? ' on' : ''}" data-wpi="${k}" data-v="${v}">${n}</button>`).join('')}</div>` : '') + (Object.keys(A).length ? `<small>Co to nasila?</small><div class="chips">${Object.entries(A).map(([g, x]) => `<button type="button" class="chip big${on.includes(g) ? ' on' : ''}" data-wag="${k}" data-v="${g}">${x[0]}</button>`).join('')}</div>` : '') + '</div>'; }).join('') + (D.pnow.some((k) => num(D.pi[k]) >= 3) ? docHtml() : '');
+}
+function musMap() { const sel = WZ.D.prioM, v = (side, h) => `<svg viewBox="0 0 500 ${h}" aria-hidden="true"><path class="bs" d="${P.map.base[side]}"/>${Object.keys(P.map[side]).map((m) => `<path class="mu${sel.includes(m) ? ' p' : ''}${MM.includes(m) ? ' tap' : ''}" data-mm="${m}" d="${P.map[side][m]}"/>`).join('')}</svg>`; return `<div class="mmap mpick" style="--c:var(--acc)"><figure>${v('front', 1000)}</figure><figure>${v('back', 1110)}</figure></div>`; }
+function tasteCards() { // po jednym ćwiczeniu na wzorzec ruchu, dobrane do odpowiedzi
+  const D = WZ.D, a = normAns(wizAns()), home = D.place === 'home', kit = home ? new Set(a.kit) : GYMKIT; if (!WZ.tc) { WZ.tc = []; for (const r of ['squat', 'hpress', 'hpull', 'hinge', 'vpull', 'cflex']) { const L = rolePool(r, Object.assign({}, a, { like: [], ban: [] }), kit, home), x = L[0]; if (x && !WZ.tc.includes(x[1])) WZ.tc.push(x[1]); } }
+  return wl('Co myślisz o tych ćwiczeniach?', 'opcjonalnie') + '<div class="list">' + WZ.tc.map((id) => `<div class="row tcard">${thumbHtml(id)}<span class="dt"><b>${esc(P.ex[id].n)}</b><span class="seg tseg">${[['like', 'Lubię'], ['', 'Obojętne'], ['ban', 'Nie chcę']].map(([v, n]) => `<button type="button" data-wx="${id}" data-v="${v}" class="${(D.like.includes(id) ? 'like' : D.ban.includes(id) ? 'ban' : '') === v ? 'on' : ''}">${n}</button>`).join('')}</span></span></div>`).join('') + '</div>';
+}
+function visHtml() { const D = WZ.D, q = goalQ(wizAns()), [lo, hi] = kgRange(q.h), hz = num(D.hz) || 24, a = Math.max(lo, Math.round(q.w * 0.7)), b = Math.min(hi, Math.round(q.w * 1.3)), L = isThin() ? ['big'] : Object.keys(LOOKS); return `<div class="chips lk">${L.map((k) => `<button type="button" class="chip big${D.look === k ? ' on' : ''}" data-wlook="${k}"><b>${LOOKS[k][0]}</b><small>${LOOKS[k][1]}</small></button>`).join('')}</div>` + `<label class="sld"><span>Waga docelowa <b class="num" id="w-twv">${num(D.tw) ? fmt(num(D.tw), 0) + ' kg' : 'brak'}</b></span><input type="range" id="w-tw" min="${Math.min(a, isThin() ? Math.ceil(q.w) : a)}" max="${Math.max(b, a + 1)}" step="1" value="${num(D.tw) || Math.round(q.w)}"></label><div class="chips g3" style="margin:4px 0 12px">${Object.entries(HZN).map(([v, n]) => `<button type="button" class="chip big${+v === hz ? ' on' : ''}" data-whz="${v}">${n}</button>`).join('')}</div><div id="w-gv">${goalViewHtml(hz)}</div>`; }
+const isThin = () => lastM('w') / (num(S.prof.h) / 100) ** 2 < 18.5;
+const docHtml = () => (needDoc() ? `<div class="note err" style="margin-top:12px">${icon('warn')}<div><b>Najpierw lekarz</b>Przy takiej odpowiedzi trening siłowy powinien najpierw zaakceptować lekarz. Ułożę plan, ale do tego czasu zostaną tylko dni ze spokojną mobilnością.</div></div>` + wck('doc', '', 'Mam już zgodę lekarza na trening siłowy') : '');
 const hdHtml = () => (WZ.D.place === 'both' ? wl('Które dni w domu?') + `<div class="chips">${DORD.filter((d) => WZ.D.days.includes(d)).map((d) => `<button type="button" class="chip big${WZ.D.homeDays.includes(d) ? ' on' : ''}" data-wm="homeDays" data-v="${d}">${DN[d]}</button>`).join('')}</div>` : '');
-function wizAns() { const D = WZ.D; return { sex: S.prof.sex, age: ageOf(), h: num(S.prof.h), w: lastM('w'), goal: D.goal === 'redukcja' && (isYouth() || lastM('w') / (num(S.prof.h) / 100) ** 2 < 18.5) ? 'zdrowie' : D.goal, lvl: D.lvl, days: D.days.map(Number), min: num(D.min), place: D.place, homeDays: D.homeDays.map(Number), kit: D.kit, pain: D.pain, pnow: D.pnow, posture: D.posture, prio: D.prio, less: D.less, like: D.like, ban: D.ban, hate: D.hate, pace: D.pace, sleep: D.sleep, stress: D.stress, job: D.job, swim: num(D.swim), press: num(D.press), quiet: num(D.quiet), seed: WZ.D.seed || 1 }; }
+function wizAns() { const D = WZ.D; return { sex: S.prof.sex, age: ageOf(), h: num(S.prof.h), w: lastM('w'), goal: D.goal === 'redukcja' && (isYouth() || lastM('w') / (num(S.prof.h) / 100) ** 2 < 18.5) ? 'zdrowie' : D.goal, lvl: D.lvl, days: D.days.map(Number), min: num(D.min), place: D.place, homeDays: D.homeDays.map(Number), kit: D.kit, pain: D.pain, pnow: D.pnow, posture: D.posture, prio: D.prio, less: D.less, like: D.like, ban: D.ban, hate: D.hate, pace: D.pace, sleep: D.sleep, stress: D.stress, job: D.job, swim: num(D.swim), press: D.cond.includes('htn') ? 1 : 0, prioM: D.prioM, cond: D.cond, ag: D.ag, pi: D.pi, test: D.test, eqL: D.eqL, reps: D.reps, look: D.look, hz: num(D.hz), sportD: num(D.sportD), brk: num(D.brk), prot: D.prot, tw: num(D.tw), quiet: num(D.quiet), seed: WZ.D.seed || 1 }; }
 function sumHtml() {
-  const p = (WZ.plan = makePlan(wizAns())), hold = WZ.D.flags.length && !WZ.D.doc, D7 = ['off', 'mob', 'pool'];
+  const p = (WZ.plan = makePlan(wizAns())), hold = needDoc() && !WZ.D.doc;
   let h = wq(S.prof.name ? `${esc(S.prof.name)}, to Twój plan` : 'Twój plan', `${p.ans.days.length} ${pl(p.ans.days.length, 'trening', 'treningi', 'treningów')} w tygodniu. Stuknij trening, żeby zobaczyć ćwiczenia.`);
   if (hold) h += `<div class="note err">${icon('warn')}<div><b>Plan czeka na zgodę lekarza</b>Do tego czasu w dni treningowe będzie spokojna mobilność.</div></div>`;
   h += '<div class="list" style="margin-top:12px">' + DORD.map((d) => { const s = p.tpl[d], x = p.ses[s]; if (!x) return `<div class="row"><span class="wdn">${DN[d]}</span><span class="dt"><b style="color:var(--t2)">${esc(TT[s])}</b></span></div>`;
     const ids = x.main.flat().map((sl) => p.slots[sl].o[0]);
     return `<details class="wses"><summary class="row"><span class="wdn">${DN[d]}</span><div class="badge xs" style="--c:var(--${x.tone})">${s}</div><span class="dt"><b>${esc(x.title)}</b><small>${ids.length} ${pl(ids.length, 'ćwiczenie', 'ćwiczenia', 'ćwiczeń')} · ${x.kind === 'home' ? 'dom' : 'siłownia'}</small></span>${icon('chevD', 'chev')}</summary><ul>${ids.map((o) => `<li><b>${esc(P.ex[o[0]].n)}</b><span>${o[1]} × ${esc(rxLabel(o[2], P.ex[o[0]]))}</span></li>`).join('')}</ul></details>`; }).join('') + '</div>';
   if (p.miss.length) h += `<div class="note why">${icon('info')}<div><b>Mniej możliwości w domu</b>Przy zaznaczonym sprzęcie i wrażliwych miejscach niektóre partie mają mniej dopasowane ćwiczenia, więc trening jest krótszy lub korzysta z pokrewnych ruchów.${WZ.D.kit.includes('band') || WZ.D.kit.includes('db') ? '' : ' Gumy oporowe albo hantle dadzą dużo więcej możliwości.'}</div></div>`;
-  h += `<h3 class="sec">Dlaczego tak</h3>` + whyHtml(p) + `<button type="button" class="btn ghost" data-ws="reseed">${icon('swap')}Pokaż inny dobór ćwiczeń</button>` +
+  h += auditHtml(p) + `<h3 class="sec">Dlaczego tak</h3>` + whyHtml(p) + `<button type="button" class="btn ghost" data-ws="reseed">${icon('swap')}Pokaż inny dobór ćwiczeń</button>` +
     `<p class="foot">Każde ćwiczenie ma dokładnie 6 zamienników, a każdy trening wersję na siłownię i do domu. Plan układa algorytm według publicznych wytycznych (m.in. ACSM i WHO). Nie zatwierdzał go fizjoterapeuta i nie zastępuje on badania.</p>`;
   return h;
 }
 const whyHtml = (p) => '<div class="list">' + p.why.map(([a, b]) => `<div class="row" style="align-items:flex-start"><span class="dt"><b>${esc(a)}</b><small style="line-height:1.5">${esc(b)}</small></span></div>`).join('') + '</div>';
+// wynik kontroli i objętość na mięsień: te same liczby, na których pracuje algorytm
+const FAILN = [[/dość pracy/, 'Mniej serii, niż byłoby najlepiej'], [/2 razy/, 'Partie ćwiczone raz w tygodniu'], [/mieści się/, 'Trening może się przedłużyć'], [/przeciążony/, 'Dużo pracy na jedną partię'], [/jednym treningu/, 'Dużo serii naraz'], [/regenerację/, 'Mało przerwy między dniami'], [/Równowaga/, 'Więcej pchania niż ciągnięcia'], [/Priorytety/, 'Priorytet dostaje mniej, niż chcesz']];
+function auditHtml(p) {
+  if (!p.audit) return ''; const ok = p.audit.filter((x) => x.ok), no = p.audit.filter((x) => !x.ok), W = p.W, mx = Math.max(...MM.map((m) => Math.max(p.mv[m], W[m])));
+  let h = `<h3 class="sec">Kontrola planu</h3><div class="list"><details class="wses"><summary class="row"><span class="badge xs" style="--c:var(--ok)">${icon('check')}</span><span class="dt"><b>${ok.length} z ${p.audit.length} zasad spełnionych</b><small>Liczone od nowa na gotowym planie</small></span>${icon('chevD', 'chev')}</summary><ul class="aud">${ok.map((x) => `<li>${icon('check')}<b>${esc(x.n)}</b></li>`).join('')}</ul></details>` + no.map((x) => `<div class="row"><span class="badge xs" style="--c:var(--warn)">${icon('info')}</span><span class="dt"><b>${esc(FAILN.find(([r]) => r.test(x.n))?.[1] || x.n)}</b><small>${esc(x.d ? cap1(x.d) + '.' : '')}</small></span></div>`).join('');
+  h += `<details class="wses"><summary class="row"><span class="badge xs" style="--c:var(--acc)">${icon('chart')}</span><span class="dt"><b>Serie na mięsień w tygodniu</b><small>Praca pośrednia liczy się za pół</small></span>${icon('chevD', 'chev')}</summary><div class="bars mvb">${MM.map((m) => `<div class="br" style="--c:var(--${{ chest: 'chest', shoulder: 'shoulder', back: 'back', arms: 'arms', abs: 'abs', legs: 'legs', glutes: 'legs' }[MGR[m]]})"><span>${cap1(MMN[m])}</span><i><b style="width:${(p.mv[m] / mx * 100).toFixed(1)}%"></b><u style="left:${(W[m] / mx * 100).toFixed(1)}%"></u></i><em>${fmt(p.mv[m], 1)}</em></div>`).join('')}<p class="foot">Kreska to cel dla Twoich odpowiedzi.</p></div></details></div>`;
+  if (p.fit < 0.75) h += `<div class="note why">${icon('clock')}<div><b>Czas ogranicza efekt</b>W ${p.ans.days.length} × ${p.ans.min} min mieści się ok. ${Math.round(p.fit * 100)}% pełnej objętości dla Twojego celu. To nadal działa, ale dodatkowy dzień lub 15 minut dałyby więcej.</div></div>`;
+  if (p.lim && p.lim.length) h += `<div class="note why">${icon('info')}<div><b>Mniej pracy przez ograniczenia</b>${cap1(p.lim.map((m) => MMN[m]).join(', '))}: przy zaznaczonym bólu, zdrowiu lub sprzęcie nie ma dość bezpiecznych ćwiczeń, więc ich nie wciskam.</div></div>`;
+  return h;
+}
 function openWizard(o) {
   if (WZ) return; o = o || {}; closeAll(); const D = Object.assign(WDEF(), S.plan ? S.plan.ans : {}, S.wiz || {}); for (const k in WDEF()) if (Array.isArray(WDEF()[k]) && !Array.isArray(D[k])) D[k] = [];
-  if (S.prof.tw) D.tw = S.prof.tw; D.none = D.none || 0; const el = document.createElement('div'); el.id = 'wiz'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Wywiad');
+  for (const k of ['ag', 'pi', 'test']) D[k] = Object.assign({}, D[k] || {}); D.cond = D.cond.slice(); if (num(D.press) && !D.cond.includes('htn')) D.cond.push('htn'); if (!D.prioM.length && D.prio.length) D.prioM = D.prio.flatMap((p) => MM.filter((m) => MGR[m] === p)).slice(0, 3); if (S.prof.tw) D.tw = S.prof.tw; D.none = D.none || 0; const el = document.createElement('div'); el.id = 'wiz'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Wywiad');
   el.innerHTML = `<div class="wh"><button type="button" class="icb press" data-wn="-1" aria-label="Wstecz">${icon('chevL')}</button><div class="wp"><i></i></div><span class="wn num"></span><button type="button" class="icb press" data-wn="x" aria-label="Zamknij">${icon('x')}</button></div><div class="wb"></div><div class="wf"><button type="button" class="btn pri" data-wn="1"></button></div>`;
   document.body.appendChild(el); document.documentElement.classList.add('wzon'); WZ = { i: 0, D, el, redo: !!o.redo }; if (!o.redo && D.at) WZ.i = Math.max(0, steps().indexOf(D.at));
   el.addEventListener('click', wizClick); el.addEventListener('input', wizInput); wizDraw(); if (o.now) { el.style.transition = 'none'; el.classList.add('on'); } else requestAnimationFrame(() => el.classList.add('on'));
@@ -2221,37 +2465,48 @@ function wizDraw(keep) {
   $('[data-wn="1"]', WZ.el).textContent = k === 'sum' ? (WZ.redo ? 'Zastąp mój plan' : 'Akceptuję plan') : k === 'meas' && !Object.keys(MF).some((m) => lastM(m)) ? 'Pomiń na razie' : 'Dalej';
   $('[data-wn="-1"]', WZ.el).classList.toggle('hide', !WZ.i); $('[data-wn="x"]', WZ.el).classList.toggle('hide', !WZ.redo); $('.wn', WZ.el).textContent = WZ.i + 1 + '/' + L.length;
   if (k === 'ava') { WZ.ent = {}; avCreator($('#w-av', WZ.el), WZ.ent, { meas: false }); }
+  if (k === 'taste') hydrateThumbs(b); if (k === 'vis') { WZ.ent = {}; WZ.gu = goalMount($('#w-gv', WZ.el), WZ.ent, () => ({ q: goalQ(wizAns()), hz: num(WZ.D.hz) || 24 })); }
 }
 function wizCheck(k) { // braki w kroku; zwraca treść błędu
   const D = WZ.D, a = ageOf(), h = num(S.prof.h), w = lastM('w');
   if (k === 'you') { if (!S.prof.sex) return 'Wybierz płeć'; if (!a || a > 95) return 'Wpisz wiek'; if (a < 13) return 'Aplikacja jest dla osób od 13 lat'; if (h < 120 || h > 230) return 'Wpisz wzrost w cm, np. 178'; if (w < 25 || w > 300) return 'Wpisz masę ciała w kg, np. 76,5'; if (a < 18 && !D.adult) return 'Potrzebna jest wiedza rodzica lub opiekuna'; }
   if (k === 'meas') for (const m in MF) { const v = lastM(m); if (v && (v < MF[m][2] || v > MF[m][3])) return `${MF[m][0]}: wpisz wartość od ${MF[m][2]} do ${MF[m][3]} cm`; }
-  if (k === 'goal' && D.tw && !isYouth()) { const t = num(D.tw), b = t / (h / 100) ** 2; if (b < 18.5 || b > 40) return `Waga docelowa poza bezpiecznym zakresem. Dla ${fmt(h, 0)} cm to co najmniej ${fmt(18.5 * (h / 100) ** 2, 0)} kg`; }
+  if (k === 'vis' && D.tw && !isYouth()) { const t = num(D.tw), b = t / (h / 100) ** 2; if (b < 18.5 && t <= w || b > 40 && t >= w) return `Waga docelowa poza bezpiecznym zakresem. Dla ${fmt(h, 0)} cm to co najmniej ${fmt(18.5 * (h / 100) ** 2, 0)} kg`; }
+  if (k === 'pain' && D.pnow.some((x) => !num(D.pi[x]))) return 'Zaznacz, jak mocno boli';
   if (k === 'health' && !D.flags.length && !D.none) return 'Zaznacz odpowiedź albo „Nic z powyższych”';
   if (k === 'when') { if (!D.days.length) return 'Wybierz co najmniej jeden dzień'; if (D.days.length > 6) return 'Zostaw co najmniej jeden dzień wolny'; if (D.place === 'both' && !D.homeDays.filter((d) => D.days.includes(d)).length) return 'Wybierz dni treningu w domu'; }
   return '';
 }
 const wizKeep = () => { S.wiz = WZ.D; save(); };
 function wizClick(e) {
+  const mp = e.target.closest('[data-mm]'); if (mp && WZ && MM.includes(mp.dataset.mm)) { const q = $(`[data-wm="prioM"][data-v="${mp.dataset.mm}"]`, WZ.el); if (q) q.click(); return; }
   const b = e.target.closest('button'); if (!b || b.disabled || !WZ) return; const d = b.dataset, D = WZ.D;
   if (d.wn) { if (d.wn === 'x') { closeWizard(); refreshAll(); return; } const L = steps(), k = L[WZ.i]; if (d.wn === '1') { const er = wizCheck(k); if (er) { toast(er, 'warn'); return; } if (document.activeElement) document.activeElement.blur(); if (k === 'sum') { wizDone(); return; } WZ.i++; } else WZ.i = Math.max(0, WZ.i - 1); D.at = steps()[WZ.i]; haptic(); wizKeep(); wizDraw(); return; }
   if (d.ws === 'code') { codeSheet(); return; } if (d.ws === 'out') { accOut(); return; } if (d.ws === 'reseed') { D.seed = (D.seed || 1) + 1; wizKeep(); wizDraw(); toast('Nowy dobór ćwiczeń'); return; }
-  if (d.wsex) { S.prof.sex = d.wsex; if (S.prof.av) S.prof.av.style = d.wsex === 'f' ? 'bob2' : 'short'; }
-  else if (d.w1) { D[d.w1] = /^(min|swim|press|quiet)$/.test(d.w1) ? num(d.v) : d.v; if (d.w1 === 'place' && d.v === 'both') D.homeDays = D.homeDays.filter((x) => D.days.includes(x)); }
-  else if (d.wm) { const v = /ays$/.test(d.wm) ? num(d.v) : d.v, A = D[d.wm], i = A.indexOf(v); if (i >= 0) A.splice(i, 1); else { A.push(v); if (d.wm === 'prio' && A.length > 2) A.shift(); } if (d.wm === 'prio') D.less = D.less.filter((x) => !D.prio.includes(x)); if (d.wm === 'days') D.homeDays = D.homeDays.filter((x) => D.days.includes(x)); }
-  else if (d.wc) { if (d.wc === 'flags') { const i = D.flags.indexOf(d.v); if (i >= 0) D.flags.splice(i, 1); else D.flags.push(d.v); D.none = 0; if (!D.flags.length) D.doc = 0; } else { D[d.wc] = D[d.wc] ? 0 : 1; if (d.wc === 'none') { D.flags = []; D.doc = 0; } } }
+  if (d.wlook) { D.look = d.wlook; D.tw = D.look === 'same' ? '' : String(lookW(D.look, goalQ(wizAns()), num(D.hz) || 24)); $$('[data-wlook]', WZ.el).forEach((x) => x.classList.toggle('on', x === b)); $('#w-tw', WZ.el).value = num(D.tw) || Math.round(lastM('w')); $('#w-twv', WZ.el).textContent = num(D.tw) ? fmt(num(D.tw), 0) + ' kg' : 'brak'; haptic(); wizKeep(); WZ.gu(); return; }
+  if (d.whz) { D.hz = num(d.whz); $$('[data-whz]', WZ.el).forEach((x) => x.classList.toggle('on', x === b)); haptic(); wizKeep(); WZ.gu(); return; }
+  if (d.gt || d.gy) return;
+  if (d.wfix) { const c = clashes()[+d.wfix]; if (c) c[2](); D.at = "sum"; haptic(); wizKeep(); const L = steps(); WZ.i = L.includes('chk') ? L.indexOf('chk') : L.indexOf('sum'); wizDraw(); toast('Poprawione'); return; }
+  if (d.wt) { const v = +d.v; if (D.test[d.wt] === v) delete D.test[d.wt]; else D.test[d.wt] = v; }
+  else if (d.wpi) D.pi[d.wpi] = +d.v;
+  else if (d.wag) { const A = (D.ag[d.wag] = D.ag[d.wag] || []), i = A.indexOf(d.v); if (i >= 0) A.splice(i, 1); else A.push(d.v); }
+  else if (d.wx) { D.like = D.like.filter((x) => x !== d.wx); D.ban = D.ban.filter((x) => x !== d.wx); if (d.v) D[d.v].push(d.wx); }
+  else if (d.wsex) { S.prof.sex = d.wsex; if (S.prof.av) S.prof.av.style = d.wsex === 'f' ? 'bob2' : 'short'; }
+  else if (d.w1) { D[d.w1] = /^(min|swim|press|quiet|brk|sportD)$/.test(d.w1) ? num(d.v) : d.v; if (d.w1 === 'place' && d.v === 'both') D.homeDays = D.homeDays.filter((x) => D.days.includes(x)); }
+  else if (d.wm) { const v = /ays$/.test(d.wm) ? num(d.v) : d.v, A = D[d.wm], i = A.indexOf(v); if (i >= 0) A.splice(i, 1); else { A.push(v); if (d.wm === 'prio' && A.length > 2) A.shift(); } if (d.wm === 'prioM') { D.prio = []; if (A.length > 3) A.shift(); const G = D.prioM.map((m) => MGR[m]); D.less = D.less.filter((x) => !G.includes(x)); } if (d.wm === 'cond' && !D.cond.includes('htn')) D.flags = D.flags.filter((x) => x !== 'bp'); if (d.wm === 'pnow' && i >= 0) delete D.pi[v]; if (d.wm === 'days') D.homeDays = D.homeDays.filter((x) => D.days.includes(x)); }
+  else if (d.wc) { if (d.wc === 'flags') { const i = D.flags.indexOf(d.v); if (i >= 0) D.flags.splice(i, 1); else D.flags.push(d.v); D.none = 0; if (!needDoc()) D.doc = 0; } else { D[d.wc] = D[d.wc] ? 0 : 1; if (d.wc === 'none') { D.flags = []; D.doc = 0; } } }
   else return;
   haptic(); wizKeep(); wizDraw(true);
 }
 function wizInput(e) {
-  const t = e.target, d = t.dataset; if (!d || !WZ) return;
+  const t = e.target, d = t.dataset; if (!d || !WZ) return; if (t.id === 'w-tw') { WZ.D.tw = String(Math.abs(+t.value - lastM('w')) < 0.5 ? '' : t.value); WZ.D.look = ''; $$('[data-wlook]', WZ.el).forEach((x) => x.classList.remove('on')); $('#w-twv', WZ.el).textContent = WZ.D.tw ? fmt(num(WZ.D.tw), 0) + ' kg' : 'brak'; wizKeep(); WZ.gu(); return; }
   if (d.wp) { S.prof[d.wp] = d.wp === 'name' ? t.value.trim().slice(0, 24) : d.wp === 'a' ? t.value.replace(/\D/g, '') : t.value.replace(/[^\d.,]/g, ''); if (d.wp === 'a') $('#w-adult', WZ.el).innerHTML = isYouth() ? wck('adult', '', 'Rodzic lub opiekun wie, że zaczynam trenować') : ''; }
   else if (d.wb) { const v = num(t.value), o = Object.assign({}, S.body[TODAY]); if (v) o[d.wb] = v; else delete o[d.wb]; if (Object.keys(o).length) S.body[TODAY] = o; else delete S.body[TODAY]; if (d.wb !== 'w') $('[data-wn="1"]', WZ.el).textContent = Object.keys(MF).some((m) => lastM(m)) ? 'Dalej' : 'Pomiń na razie'; }
   else if (d.wd) WZ.D[d.wd] = t.value.replace(/[^\d.,]/g, ''); else return; wizKeep();
 }
 async function wizDone() {
   const p = WZ.plan, D = WZ.D; if (WZ.redo && !(await confirmDlg('Zastąpić plan?', 'Historia, rekordy i pomiary zostają. Do poprzedniego planu wrócisz jednym stuknięciem w Profilu.', 'Zastąp plan'))) return; if (!WZ) return;
-  usePlan(p, D.flags.length && !D.doc); Object.assign(S.prof, { onb: 1, tw: isYouth() ? '' : D.tw || '', goal: p.ans.goal, lvl: p.ans.lvl }); delete S.wiz; save(); closeWizard(); showTab('today'); toast('Plan gotowy');
+  usePlan(p, needDoc() && !D.doc); Object.assign(S.prof, { onb: 1, tw: isYouth() ? '' : D.tw || '', goal: p.ans.goal, lvl: p.ans.lvl }); delete S.wiz; save(); closeWizard(); showTab('today'); toast('Plan gotowy');
 }
 function usePlan(p, hold) { // stary plan zostaje w schowku, historia bez zmian
   if (RUN) endRun(); S.planPrev = { plan: S.plan || null, tpl: S.tpl }; if (!S.plan) S.tpl0 = S.tpl; S.plan = p; S.tpl = Object.assign({}, p.tpl);
@@ -2534,10 +2789,11 @@ async function onAct(b, e) {
     case 'meas': measSheet(); break;
     case 'avatar': avatarSheet(); break;
     case 'avtime': avTimeSheet(); break;
+    case 'goalview': goalSheet(); break;
     case 'psex': S.prof.sex = d.v; if (S.prof.av && /^(short|pony|bob2)$/.test(S.prof.av.style)) S.prof.av.style = d.v === 'f' ? 'bob2' : 'short'; save(); haptic(); avRefresh(); { const y = window.scrollY; RENDER.prof(); window.scrollTo(0, y); } break;
     case 'avon': S.prof.av.on = S.prof.av.on ? 0 : 1; save(); haptic(); avPrev = ' '; avRefresh(); RENDER.prof(); toast(S.prof.av.on ? 'Ćwiczenia pokazuje Twój awatar' : 'Ćwiczenia pokazuje postać standardowa'); break;
     case 'kit': kitSheet(); break;
-    case 'planwhy': openSheet(whyHtml(S.plan) + `<p class="foot">Plan ułożony ${dshort(S.plan.made)}. Algorytm korzysta z publicznych wytycznych treningowych. Nie zatwierdzał go fizjoterapeuta.</p>`, { full: true, title: 'Dlaczego taki plan' }); break;
+    case 'planwhy': openSheet(whyHtml(S.plan) + auditHtml(S.plan) + `<p class="foot">Plan ułożony ${dshort(S.plan.made)}. Algorytm korzysta z publicznych wytycznych treningowych. Nie zatwierdzał go fizjoterapeuta.</p>`, { full: true, title: 'Dlaczego taki plan' }); break;
     case 'redo': if (RUN) { toast('Najpierw zakończ trwający trening', 'warn'); break; } if (!S.plan && !(await confirmDlg('Ułożyć nowy plan?', 'Twój stały plan nie zmieni się, dopóki nie zaakceptujesz nowego na końcu wywiadu. Potem też możesz do niego wrócić.', 'Zacznij wywiad'))) break; openWizard({ redo: 1 }); break;
     case 'strict': if (RUN) { toast('Najpierw zakończ trwający trening', 'warn'); break; } if (await strictPlan(true)) { refreshAll(); toast('Stały plan przywrócony'); } break;
     case 'planback': planBack(); break;
