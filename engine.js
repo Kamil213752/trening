@@ -2559,6 +2559,13 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
 })();
 
 ;
+// ---- ease.js ----
+// Wygenerowane w Blenderze: e3d/blender/ease.py
+(function () { const T = {"ecc": [0, 0.00437, 0.01292, 0.02478, 0.0393, 0.05603, 0.07459, 0.0947, 0.11612, 0.13865, 0.16214, 0.18645, 0.21145, 0.23703, 0.26312, 0.28961, 0.31644, 0.34354, 0.37083, 0.39827, 0.42579, 0.45334, 0.48086, 0.50832, 0.53565, 0.56281, 0.58975, 0.61642, 0.64278, 0.66877, 0.69434, 0.71944, 0.74402, 0.76801, 0.79135, 0.81399, 0.83584, 0.85684, 0.8769, 0.89593, 0.91384, 0.93051, 0.94583, 0.95966, 0.97183, 0.98218, 0.99049, 0.99653, 1], "conc": [0, 0.00316, 0.0113, 0.02305, 0.03757, 0.05431, 0.07284, 0.09287, 0.11417, 0.13654, 0.15984, 0.18392, 0.20868, 0.23401, 0.25982, 0.286, 0.31246, 0.33909, 0.36575, 0.3923, 0.4185, 0.444, 0.46816, 0.49261, 0.51943, 0.54745, 0.57605, 0.60483, 0.63353, 0.66195, 0.68994, 0.71737, 0.74414, 0.77014, 0.79527, 0.81946, 0.84261, 0.86463, 0.88543, 0.90491, 0.92296, 0.93948, 0.95434, 0.96742, 0.97855, 0.98757, 0.99431, 0.99853, 1], "pull": [0, 0.00262, 0.01011, 0.02192, 0.03762, 0.05679, 0.07908, 0.10416, 0.13174, 0.16152, 0.19324, 0.22662, 0.26138, 0.29725, 0.33391, 0.37101, 0.40813, 0.44477, 0.48026, 0.51368, 0.54467, 0.5746, 0.60351, 0.63143, 0.65837, 0.68434, 0.70935, 0.73339, 0.75647, 0.77859, 0.79975, 0.81993, 0.83913, 0.85733, 0.87454, 0.89073, 0.90589, 0.92, 0.93305, 0.94502, 0.95588, 0.96562, 0.9742, 0.98161, 0.98782, 0.9928, 0.99651, 0.99892, 1]};
+  for (const k in T) E3.ease[k] = (u) => { const a = T[k], x = Math.max(0, Math.min(1, u)) * (a.length - 1), i = Math.min(a.length - 2, Math.floor(x)), f = x - i, g = (j) => a[Math.max(0, Math.min(a.length - 1, j))], m0 = (g(i + 1) - g(i - 1)) / 2, m1 = (g(i + 2) - g(i)) / 2; return (2 * f * f * f - 3 * f * f + 1) * g(i) + (f * f * f - 2 * f * f + f) * m0 + (3 * f * f - 2 * f * f * f) * g(i + 1) + (f * f * f - f * f) * m1; };
+})();
+
+;
 // ---- anim.js ----
 // E3 — animacja: interpolacja póz, oś czasu, rekwizyty (hantle, sztangi, linki), granice sceny.
 (function () {
@@ -2894,6 +2901,9 @@ out vec4 o; void main() { o = vec4(bgCol(gl_FragCoord.xy), 1.0); }`;
           let X = h.B, Y = h.N, Z = h.F;
           if (p.alongF) { X = h.F; Y = h.N; Z = V.norm(V.cross(X, Y)); }
           if (p.hang) { X = h.B; Y = V.mul(h.F, -1); Z = V.norm(V.cross(X, Y)); } // uchwyt w pięści, ciężar w kierunku palców (kettlebell)
+          if (p.grav) { // kettlebell: kula opada wokół uchwytu zgodnie z ciążeniem i opiera się o przedramię od strony grzbietu dłoni
+            let th = Math.atan2(h.N[1], 0.3 - h.F[1]) * 180 / Math.PI; if (th < -75) th = th < -150 ? 112 : -75; th = Math.min(112, th);
+            const c0 = Math.cos(th * Math.PI / 180), s0 = Math.sin(th * Math.PI / 180); X = h.B; Y = V.norm(V.add(V.mul(h.F, -c0), V.mul(h.N, s0))); Z = V.norm(V.cross(X, Y)); }
           if (p.rot) { const q = Q.axis(Z, p.rot); X = Q.rot(q, X); Y = Q.rot(q, Y); }
           const c = p.off ? V.add(h.c, V.add(V.add(V.mul(X, p.off[0]), V.mul(Y, p.off[1])), V.mul(Z, p.off[2]))) : h.c;
           m = basisM(X, Y, Z, c);

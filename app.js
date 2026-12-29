@@ -73,7 +73,7 @@ function migrate(o) {
   }
   r.logs = logs;
   for (const k in r.body) if (!r.body[k] || typeof r.body[k] !== 'object') delete r.body[k];
-  for (const k in r.swap) { const sl = k.split('|')[1]; if (/^g[A-F]h?_/.test(sl) && !P.slots[sl]) continue; if (!P.slots[sl] || !P.slots[sl].o.some((x) => x[0] === r.swap[k])) delete r.swap[k]; }
+  for (const k in r.swap) { const sl = k.split('|')[1]; if (/^g[A-F]h?_/.test(sl) && !P.slots[sl]) continue; if (!P.slots[sl] || !P.slots[sl].o.some((x) => x[0] === r.swap[k]) && !freeOpt(r.swap[k])) delete r.swap[k]; }
   return r;
 }
 const delLog = (k) => { delete S.logs[k]; (S.del = S.del || {})[k] = 1; }; // ślad usunięcia, żeby synchronizacja nie przywróciła wpisu
@@ -168,8 +168,9 @@ function phase(ds) {
 // ---------- program: sloty, ćwiczenia, dawki ----------
 const EX = (id) => P.ex[id];
 const swKey = (sid, slot) => sid + '|' + slot;
-const optOf = (slot, id) => P.slots[slot].o.find((o) => o[0] === id) || P.slots[slot].o[0];
-function actualOf(sid, slot, ds) { const a = S.swap[swKey(sid, slot)]; const sl = P.slots[slot]; return a && sl.o.some((o) => o[0] === a) ? a : defOpt(sid, slot, ds); }
+const freeOpt = (id) => !!(P.ex[id] && P.ex[id].m && P.ex[id].m.pat); // ćwiczenie spoza listy miejsca, wybrane w „Więcej podobnych”
+const optOf = (slot, id) => P.slots[slot].o.find((o) => o[0] === id) || (freeOpt(id) ? doseFor(id, slot) : P.slots[slot].o[0]);
+function actualOf(sid, slot, ds) { const a = S.swap[swKey(sid, slot)]; const sl = P.slots[slot]; return a && (sl.o.some((o) => o[0] === a) || freeOpt(a)) ? a : defOpt(sid, slot, ds); }
 function parseRx(rx) {
   if (rx[0] === 't') return { sec: +rx.slice(1), time: true };
   const m = /^(\d+)(?:–(\d+))?/.exec(rx);
@@ -501,7 +502,10 @@ const baseSlot = (id) => { for (const sl in P.slots0) if (P.slots0[sl].o.some((o
 function doseFor(id, slot) { // seria i zakres ćwiczenia spoza slotu
   const own = P.slots[slot].o.find((o) => o[0] === id); if (own) return own;
   for (const sl in P.slots) { const o = P.slots[sl].o.find((x) => x[0] === id); if (o) return [id, clamp(o[1], 2, 4), o[2]]; }
-  return baseDose(id);
+  if (!/^x_/.test(id)) return baseDose(id);
+  const m = P.slots[slot].o[0], e = EX(id), r = parseRx(m[2]); // nowe warianty: serie i zakres z miejsca w planie
+  if (r.time || e.t === 'time') return [id, clamp(m[1], 2, 4), e.t === 'time' ? 't30' : '10–12'];
+  return [id, clamp(m[1], 2, 5), EX(m[0]).t !== e.t && e.t !== 'kg' ? '8–15' : r.lo < 8 && !isCompound(e) ? '8–12' : m[2]];
 }
 function setAvoid(ds, m) {
   if (!m.length) delete S.avoid[ds]; else S.avoid[ds] = { m: m.slice(), map: {} };
@@ -719,6 +723,7 @@ function rolePool(role, a, kit, home, wide) {
     if (a.goal === 'sila' && R.k === 'main' && !a.gentle && /sztang/i.test(e.eq)) s += 2.6; if (a.goal === 'zdrowie' && /hantl|bez sprzętu|wyciąg/i.test(e.eq)) s += 0.8; if (a.goal === 'redukcja' && isCompound(e)) s += 0.8;
     if (a.gentle && /maszyn|wyciąg|suwnic/i.test(e.eq)) s += 1.5; if (e.t === 'time' && R.k === 'main') s -= 2;
     if (a.posture.includes('lord') && (e.p.includes('abs') || e.p.includes('glutes'))) s += 0.7; if (a.posture.includes('kyph') && (e.p.includes('delt_r') || e.p.includes('traps'))) s += 0.9;
+    if (/^x_/.test(id)) s -= 2.4; // sprawdzone klasyki na pierwszym miejscu, nowe warianty uzupełniają listę
     if (a.like.includes(id)) s += 14; let bad = false; for (const h of a.hate) if (hateRe[h] && hateRe[h](e)) bad = true; if (bad) s -= 9;
     s += seedRnd(a.seed, id) * 1.6; out.push([s, id, i >= 0 ? 1 : 0]); }
   return out.sort((x, y) => y[0] - x[0]);
@@ -1300,6 +1305,7 @@ function swapSheet(sid, slot, after) {
   const locked = run && run.ex && run.ex[cur] && run.ex[cur].some((x) => x && x.k);
   let list = sl.o.filter((o) => o[0] === cur || !used.has(o[0]));
   if (A) { list = list.filter((o) => !hits(o[0], A.m)); if (!list.some((o) => o[0] === cur)) list.unshift(doseFor(cur, slot)); if (list.length < 7 && it && it.blk === 'main') candidates(sid, slot, ds, A.m, new Set([...used, ...list.map((o) => o[0])]), {}).slice(0, 7 - list.length).forEach((id) => list.push(doseFor(id, slot))); }
+  if (!list.some((o) => o[0] === cur)) list.unshift(doseFor(cur, slot));
   let h = `<p class="lead">${A ? 'Pokazuję tylko ćwiczenia, które omijają: ' + esc(musList(A.m)) + '.' : 'Inne ćwiczenia na te same mięśnie. Najpierw popularne maszyny, sztanga i hantle, niżej wersje na macie i z rzadszym sprzętem.'} Stuknij miniaturę, aby wybrać.</p>`;
   if (locked) h += `<div class="vmsg warn" style="margin-bottom:8px">${icon('warn')}<span>W tym treningu masz już zapisane serie tego ćwiczenia. Po zamianie zostaną w historii, a kolejne serie zapiszesz w nowym ćwiczeniu.</span></div>`;
   let cut = 0; const main = defOpt(sid, slot, ds);
@@ -1307,9 +1313,28 @@ function swapSheet(sid, slot, after) {
     const e = EX(id), lo = rankOf(id) === 2 && !cut && i > 0 && it && it.blk === 'main'; if (lo) cut = 1;
     return (lo ? '<h4 class="optsep">Mata, gumy i rzadszy sprzęt</h4>' : '') + `<div class="opt${id === cur ? ' on' : ''}" role="button" tabindex="0" aria-pressed="${id === cur}" data-act="pick" data-sid="${sid}" data-slot="${slot}" data-id="${id}" data-ds="${ds}" style="--c:var(--${e.g})">${thumbHtml(id)}<span class="dt"><b>${esc(e.n)}</b><small>${id === main ? 'Podstawowe · ' : ''}${esc(e.eq)} · ${e.t === 'cardio' ? '' : n + '\u00a0×\u00a0'}${esc(rxLabel(rx, e))}</small></span><button type="button" class="sw" data-act="ex" data-id="${id}" aria-label="Animacja i technika">${icon('info')}</button></div>`;
   }).join('');
-  h += `<p class="foot">${A ? 'Ten wybór dotyczy tylko tego dnia.' : 'Wybór zapamiętuję dla tego treningu. Możesz go zmienić w każdej chwili.'}</p>`;
-  openSheet(h, { title: 'Zamień ćwiczenie', onClose: after });
+  h += `<div id="simil"></div><p class="foot">${A ? 'Ten wybór dotyczy tylko tego dnia.' : 'Wybór zapamiętuję dla tego treningu. Możesz go zmienić w każdej chwili.'}</p>`;
+  const sh = openSheet(h, { title: 'Zamień ćwiczenie', onClose: after });
+  const inn = new Set(list.map((o) => o[0])), ref = EX(list.some((o) => o[0] === main) ? main : cur); SIM = null;
+  if (ref.m && ref.m.pat && it && it.blk !== 'warm' && it.blk !== 'post') {
+    const home = !!(sesDef(sid, ds) || {}).home || (sesDef(sid, ds) || {}).kind === 'home', kit = S.plan && S.plan.ans && home ? new Set(S.plan.ans.kit || []) : null, m = ref.p[0];
+    const L = Object.keys(P.ex).filter((id) => { const e = EX(id); return e.m && e.m.pat === ref.m.pat && !inn.has(id) && !used.has(id) && !(A && hits(id, A.m)) && (!kit || kitOk(e, kit)); });
+    const near = (id) => { const e = EX(id); return (e.p[0] === m ? 0 : 4) + (rankOf(id) || 0) + (e.eq === ref.eq ? -1.5 : 0) + (e.m.lv - 1); };
+    L.sort((a, b) => near(a) - near(b) || EX(a).n.localeCompare(EX(b).n, 'pl')); const by = {}, mix = []; L.forEach((id) => { const k = (EQC.find((c) => c[2].test(EX(id).eq)) || ['inne'])[0]; (by[k] = by[k] || []).push(id); }); // na przemian różny sprzęt
+    for (let i = 0; mix.length < L.length; i++) for (const k in by) if (by[k][i]) mix.push(by[k][i]);
+    if (L.length) { SIM = { L: mix, sid, slot, ds, eq: 'all', n: 12 }; drawSim(); }
+  }
 }
+let SIM = null;
+const EQC = [['db', 'Hantle', /hant/i], ['bb', 'Sztanga', /sztang|gryf/i], ['cab', 'Wyciąg', /wyciąg/i], ['mach', 'Maszyny', /maszyn|suwnic|smith|hack/i], ['kb', 'Kettlebell', /kettle/i], ['band', 'Gumy', /gum/i], ['plate', 'Talerz', /talerz/i], ['bw', 'Bez sprzętu', /bez sprzętu|^mata$|^drążek|^ściana/i]];
+const eqIs = (e, k) => { const c = EQC.find((x) => x[0] === k); return !c || c[2].test(e.eq); };
+function drawSim() { // „Więcej podobnych”: ten sam wzorzec ruchu, spoza krótkiej listy
+  const box = $('#simil'); if (!box || !SIM) return; const Z = SIM, L = Z.L.filter((id) => eqIs(EX(id), Z.eq)), cs = EQC.filter((c) => Z.L.some((id) => c[2].test(EX(id).eq)));
+  box.innerHTML = `<h4 class="optsep">Więcej podobnych · ${Z.L.length}</h4><div class="hs">${[['all', 'Wszystkie']].concat(cs).map(([k, n]) => `<button type="button" class="chip${Z.eq === k ? ' c' : ''}" style="--c:var(--acc)" data-act="simeq" data-k="${k}">${n}</button>`).join('')}</div>` +
+    L.slice(0, Z.n).map((id) => { const e = EX(id), o = doseFor(id, Z.slot); return `<div class="opt" role="button" tabindex="0" data-act="pick" data-sid="${Z.sid}" data-slot="${Z.slot}" data-id="${id}" data-ds="${Z.ds}" style="--c:var(--${e.g})">${thumbHtml(id)}<span class="dt"><b>${esc(e.n)}</b><small>${esc(e.eq)} · ${o[1]}\u00a0×\u00a0${esc(rxLabel(o[2], e))}</small></span><button type="button" class="sw" data-act="ex" data-id="${id}" aria-label="Animacja i technika">${icon('info')}</button></div>`; }).join('') +
+    (L.length > Z.n ? `<button type="button" class="btn sec2" data-act="simmore">Pokaż kolejne (${L.length - Z.n})</button>` : ''); hydrateThumbs(box); chipView(box);
+}
+const chipView = (root) => $$('.hs', root).forEach((x) => { const c = $('.chip.c', x); if (c) x.scrollLeft = Math.max(0, c.offsetLeft - x.offsetLeft - 60); });
 function pickSwap(sid, slot, id, ds) {
   const A = avoidOf(ds), v = isGymSes(sid) ? sid : sid + '-h';
   if (A) { A.map = A.map || {}; A.map[v] = A.map[v] || {}; A.map[v][slot] = id; }
@@ -1384,6 +1409,7 @@ function openEx(id) {
   if (e.err) h += `<div class="note err">${icon('warn')}<div><b>Najczęstszy błąd</b>${esc(e.err)}</div></div>`;
   if (e.lord) h += `<div class="note lord">${icon('spine')}<div><b>Przy lordozie</b>${esc(e.lord)}</div></div>`;
   if (e.v) h += `<h3 class="sec">Film instruktażowy</h3><button type="button" class="vid press" data-act="video" data-id="${id}"><span class="vt" style="background-image:url('https://i.ytimg.com/vi/${e.v}/mqdefault.jpg')"></span><span class="dt"><b>${esc(e.vt || e.n)}</b><small>${esc(e.vc || 'YouTube')}</small></span>${icon('chev', 'chev')}</button>`;
+  else if (e.q) h += `<h3 class="sec">Film</h3><a class="vid press yq" href="https://www.youtube.com/results?search_query=${encodeURIComponent(e.q)}" target="_blank" rel="noopener"><span class="vt">${icon('search')}</span><span class="dt"><b>Znajdź film na YouTube</b><small>Otworzy wyszukiwanie dokładnie tego wariantu</small></span>${icon('chev', 'chev')}</a>`;
   const hist = exHist(id);
   if (hist.length) {
     const best = hist.reduce((b, L) => { L.ex[id].forEach((x) => { if (x && x.k && !x.u && (!b || e1rm(x, e.t) > e1rm(b, e.t))) b = x; }); return b; }, null);
@@ -2250,19 +2276,21 @@ function placeSeg(sid, ds) { if (!canPlace(sid) || !ds) return ''; const v = pla
 function kitSheet() { const K = new Set(homeKit()); const sh = openSheet(`<p class="lead">Z tego układam domową wersję każdego treningu.</p><div class="chips">${Object.entries(KITN).map(([k, n]) => `<button type="button" class="chip big${K.has(k) ? ' on' : ''}" data-kit="${k}">${n}</button>`).join('')}</div>`, { title: 'Sprzęt w domu', foot: `<button type="button" class="btn pri" data-act="close">Gotowe</button>`, onClose: () => { const L = [...K]; if (S.plan) S.plan.ans.kit = L; S.prof.kit = L; applyPlan(); save(); refreshAll(); refreshPreview(); } }); sh.addEventListener('click', (e) => { const b = e.target.closest('[data-kit]'); if (!b) return; const k = b.dataset.kit; if (K.has(k)) K.delete(k); else K.add(k); b.classList.toggle('on', K.has(k)); haptic(); }); }
 
 // ===== karta Ćwiczenia (biblioteka) =====
-let libQ = '', libG = 'all', libB = 'all';
+let libQ = '', libG = 'all', libB = 'all', libE = 'all', libN = 60;
 const norm = (s) => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l');
 const LIBB = [['all', 'Wszystkie'], ['main', 'Część główna'], ['warm', 'Rozgrzewka'], ['pre', 'Przed'], ['post', 'Rozciąganie po']];
+const LIBT = {}, LCOL = new Intl.Collator('pl');
 function libList() {
-  const q = norm(libQ.trim());
+  const q = norm(libQ.trim()).split(/\s+/).filter(Boolean);
   return Object.keys(P.ex).filter((id) => {
     const e = P.ex[id], w = WHERE[id];
     if (!w) return false;
     if (libG !== 'all' && e.g !== libG) return false;
     if (libB !== 'all' && w.blk !== libB) return false;
-    if (q && !norm(e.n + ' ' + e.eq + ' ' + musList(e.p.concat(e.s, e.st))).includes(q)) return false;
+    if (libE !== 'all' && !eqIs(e, libE)) return false;
+    if (q.length) { const T = LIBT[id] || (LIBT[id] = norm(e.n + ' ' + e.eq + ' ' + musList(e.p.concat(e.s, e.st)))); if (!q.every((w) => T.includes(w))) return false; }
     return true;
-  }).sort((a, b) => P.ex[a].n.localeCompare(P.ex[b].n, 'pl'));
+  }).sort((a, b) => (libQ || libG !== 'all' ? (P.rank[a] || 0) - (P.rank[b] || 0) : /^x_/.test(a) - /^x_/.test(b)) || LCOL.compare(P.ex[a].n, P.ex[b].n));
 }
 function libRows(ids) {
   return ids.map((id) => {
@@ -2276,18 +2304,19 @@ function drawLib() {
   if (!ids.length) { box.innerHTML = `<div class="empty">Nic nie znaleziono. Spróbuj innej nazwy, sprzętu albo mięśnia.</div>`; return; }
   let h = `<p class="foot" style="margin:10px 0 0">${ids.length} ${pl(ids.length, 'ćwiczenie', 'ćwiczenia', 'ćwiczeń')}</p>`;
   if (libG === 'all' && !libQ) {
-    Object.keys(GNAME).forEach((g) => { const sub = ids.filter((id) => P.ex[id].g === g); if (sub.length) h += `<div class="lib-g"><h4>${GNAME[g]} · ${sub.length}</h4><div class="list">${libRows(sub)}</div></div>`; });
-  } else h += `<div class="list" style="margin-top:10px">${libRows(ids)}</div>`;
+    Object.keys(GNAME).forEach((g) => { const sub = ids.filter((id) => P.ex[id].g === g); if (sub.length) h += `<div class="lib-g"><h4>${GNAME[g]} · ${sub.length}</h4><div class="list">${libRows(sub.slice(0, 12))}</div>${sub.length > 12 ? `<button type="button" class="btn sec2" data-act="libg" data-k="${g}" data-top="1">Zobacz wszystkie (${sub.length})</button>` : ''}</div>`; });
+  } else h += `<div class="list" style="margin-top:10px">${libRows(ids.slice(0, libN))}</div>${ids.length > libN ? `<button type="button" class="btn sec2" data-act="libmore">Pokaż kolejne (${ids.length - libN})</button>` : ''}`;
   box.innerHTML = h;
   hydrateThumbs(box);
 }
 RENDER.lib = function () {
-  let h = lt(Object.keys(WHERE).length + ' ćwiczeń z animacją 3D i filmem', 'Ćwiczenia');
+  let h = lt(Object.keys(WHERE).length + ' ćwiczeń z animacją 3D i opisem', 'Ćwiczenia');
   h += `<label class="search">${icon('search')}<input type="search" id="lib-q" placeholder="Szukaj: nazwa, sprzęt, mięsień" value="${esc(libQ)}" autocomplete="off" enterkeyhint="search"></label>`;
   h += `<div class="hs" style="margin-top:12px">${[['all', 'Wszystkie']].concat(Object.entries(GNAME)).map(([k, n]) => `<button type="button" class="chip${libG === k ? ' c' : ''}" style="--c:var(--${k === 'all' ? 'acc' : k})" data-act="libg" data-k="${k}">${n}</button>`).join('')}</div>`;
   h += `<div class="hs" style="margin-top:8px">${LIBB.map(([k, n]) => `<button type="button" class="chip${libB === k ? ' c' : ''}" style="--c:var(--k-${k === 'all' ? 'main' : k})" data-act="libb" data-k="${k}">${n}</button>`).join('')}</div>`;
+  h += `<div class="hs" style="margin-top:8px">${[['all', 'Każdy sprzęt']].concat(EQC).map(([k, n]) => `<button type="button" class="chip${libE === k ? ' c' : ''}" style="--c:var(--acc)" data-act="libe" data-k="${k}">${n}</button>`).join('')}</div>`;
   h += `<div id="lib-res"></div>`;
-  $('#v-lib').innerHTML = h;
+  $('#v-lib').innerHTML = h; chipView($('#v-lib'));
   drawLib();
 };
 
@@ -2551,8 +2580,12 @@ async function onAct(b, e) {
     case 'pseg': planSeg = d.k; RENDER.plan(); haptic(); break;
     case 'wprev': wOff = Math.max(-60, wOff - 1); RENDER.plan(); break;
     case 'wnext': wOff = Math.min(104, wOff + 1); RENDER.plan(); break;
-    case 'libg': libG = d.k; RENDER.lib(); break;
-    case 'libb': libB = d.k; RENDER.lib(); break;
+    case 'simeq': SIM.eq = d.k; SIM.n = 12; drawSim(); haptic(); break;
+    case 'simmore': SIM.n += 24; drawSim(); break;
+    case 'libmore': libN += 60; drawLib(); break;
+    case 'libe': libE = d.k; libN = 60; RENDER.lib(); break;
+    case 'libg': libG = d.k; libN = 60; RENDER.lib(); if (d.top) window.scrollTo(0, 0); break;
+    case 'libb': libB = d.k; libN = 60; RENDER.lib(); break;
     case 'tog': S.set[d.k] = S.set[d.k] ? 0 : 1; save(); b.classList.toggle('on', !!S.set[d.k]); b.setAttribute('aria-checked', !!S.set[d.k]); haptic(); break;
     case 'diet': dietSheet(); break;
     case 'rules': rulesSheet(); break;
@@ -2591,7 +2624,7 @@ document.addEventListener('change', (e) => {
 let libT = null;
 document.addEventListener('input', (e) => {
   const t = e.target;
-  if (t.id === 'lib-q') { libQ = t.value; clearTimeout(libT); libT = setTimeout(drawLib, 120); }
+  if (t.id === 'lib-q') { libQ = t.value; libN = 60; clearTimeout(libT); libT = setTimeout(drawLib, 120); }
   else if (t.id === 'p-h') { S.prof.h = t.value.replace(/[^\d.,]/g, ''); save(); if ($('#bmi-box')) $('#bmi-box').innerHTML = bmiHtml(); }
   else if (t.id === 'p-name' ) { S.prof.name = t.value.trim().slice(0, 24); save(); }
   else if (t.id === 'p-a') { S.prof.a = t.value.replace(/[^\d]/g, ''); save(); }

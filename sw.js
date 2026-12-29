@@ -1,6 +1,6 @@
-// Działanie offline: pliki aplikacji w pamięci telefonu. Wersja 7.2 (1575957dac)
-const CACHE = 'trening-v6-1575957dac';
-const FILES = ["./","./index.html","./app.css?v=1575957dac","./data.js?v=1575957dac","./xs.js?v=068fde243e","./engine.js?v=068fde243e","./body.bin?v=068fde243e","./body_hd.bin?v=068fde243e","./body_c.webp?v=068fde243e","./body_n.webp?v=068fde243e","./body_o.webp?v=068fde243e","./avatar.bin?v=068fde243e","./real.bin?v=068fde243e","./env.webp?v=068fde243e","./r_nm.webp?v=068fde243e","./app.js?v=1575957dac","./manifest.webmanifest","./icon-180.png","./icon-192.png","./icon-512.png","./hero.webp"];
+// Działanie offline: pliki aplikacji w pamięci telefonu. Wersja 7.3 (05c76a80fb)
+const CACHE = 'trening-v6-05c76a80fb';
+const FILES = ["./","./index.html","./app.css?v=05c76a80fb","./data.js?v=05c76a80fb","./xs.js?v=604a6c6cf6","./engine.js?v=604a6c6cf6","./body.bin?v=604a6c6cf6","./body_hd.bin?v=604a6c6cf6","./body_c.webp?v=604a6c6cf6","./body_n.webp?v=604a6c6cf6","./body_o.webp?v=604a6c6cf6","./avatar.bin?v=604a6c6cf6","./real.bin?v=604a6c6cf6","./env.webp?v=604a6c6cf6","./r_nm.webp?v=604a6c6cf6","./app.js?v=05c76a80fb","./manifest.webmanifest","./icon-180.png","./icon-192.png","./icon-512.png","./hero.webp"];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('trening-') && k !== CACHE).slice(0, -1).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {

@@ -585,3 +585,6 @@ html.auon,html.auon body{overflow:hidden}
 .chips.fl .chip{flex:1 1 auto;justify-content:center;text-align:center}
 :is(.hero,.btn,.sheet,#run,.mini):is([style*="--legs"],[style*="--arms"],[style*="--chest"]){--cb:color-mix(in srgb,var(--c) 88%,#000)}.btn.pri{background:var(--cb,color-mix(in srgb,var(--c,var(--acc)) 94%,#000))}.rt .fin,.mini .go{background:var(--cb,var(--c,var(--acc)))}
 :is(.hero,.btn,.sheet,#run,.mini):is([style*="--abs"],[style*="--shoulder"]){--cb:var(--c)}
+/* ===== 7.3: duża baza ćwiczeń ===== */
+.vid.yq{text-decoration:none;color:inherit}.vid.yq .vt{display:grid;place-items:center;background:var(--s3);color:var(--t2)}.vid.yq .vt::after{display:none}.vid.yq .vt .ic{width:22px;height:22px}
+#lib-res .btn.sec2,#simil .btn.sec2{margin-top:10px}#simil .hs{margin:0 -16px 10px}
