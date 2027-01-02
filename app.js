@@ -54,7 +54,7 @@ function migrate(o) {
   const r = Object.assign(blank(), o);
   r.v = 2;
   r.tpl = Object.assign({}, DEF_TPL, o.tpl || {});
-  ['ovr', 'skip', 'swap', 'logs', 'body', 'notes', 'avoid'].forEach((k) => { if (!r[k] || typeof r[k] !== 'object') r[k] = {}; }); ['cx', 'ow', 'own', 'rec', 'plt'].forEach((k) => { if (k in r && (!r[k] || typeof r[k] !== 'object' || Array.isArray(r[k]))) delete r[k]; });
+  ['ovr', 'skip', 'swap', 'logs', 'body', 'notes', 'avoid'].forEach((k) => { if (!r[k] || typeof r[k] !== 'object') r[k] = {}; }); ['cx', 'ow', 'own', 'rec', 'plt', 'focus', 'fbal'].forEach((k) => { if (k in r && (!r[k] || typeof r[k] !== 'object' || Array.isArray(r[k]))) delete r[k]; });
   r.prof = Object.assign({ h: '' }, o.prof || {});
   r.set = Object.assign({}, SET0, o.set || {});
   const isDs = (x) => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x);
@@ -197,12 +197,12 @@ function sessionItems(sid, ds) {
   const seen = new Set(); out = out.filter((it) => !seen.has(it.id) && seen.add(it.id)); // ta sama pozycja nie może wystąpić dwa razy
   out = applyAvoid(sid, ds, out);
   out.forEach((it) => tune(it, ds));
-  return trimTime(out, sid);
+  out = trimTime(out, sid); return (S.focus && S.focus[ds]) || S.fbal ? applyFocus(sid, ds, out) : out;
 }
 // plan serii dla pozycji: rozgrzewkowe + robocze (+ opcjonalne wg fazy)
 function setPlan(it, ph) {
   const e = EX(it.id), n = it.o[1];
-  const req = it.blk === 'main' && !isOwnSl(it.slot) ? Math.max(1, Math.round(n * (ph || phase()).f * (S.plan ? 1 : LVF[S.prof.lvl] || 1))) : n;
+  const req = it.blk === 'main' && !isOwnSl(it.slot) && !it.fo ? Math.max(1, Math.round(n * (ph || phase()).f * (S.plan ? 1 : LVF[S.prof.lvl] || 1))) : n;
   const rows = [];
   if (it.ramp && (e.t === 'kg' || e.t === 'as')) { rows.push({ wu: 1, pct: 0.5, reps: 8 }); rows.push({ wu: 1, pct: 0.75, reps: 4 }); }
   for (let i = 0; i < n; i++) rows.push({ wu: 0, opt: i >= req, n: i + 1 });
@@ -231,13 +231,15 @@ function bestOf(id, skipKey) {
 }
 // ostatni wpis z tym ćwiczeniem (przed wskazanym)
 function lastOf(id, skipKey) {
-  let best = null;
+  let best = null, soft = null; // lekki dzień nie obniża kolejnych ciężarów: liczy się tylko, gdy nie ma innego wpisu
   for (const k in S.logs) {
     if (k === skipKey) continue;
     const L = S.logs[k], a = L.ex && L.ex[id];
     if (!a || !a.some((x) => x && x.k && !x.u)) continue;
+    if (L.fo && L.fo.lv === 0 && EX(id) && EX(id).p.some((m) => L.fo.m.includes(m))) { if (!soft || L.d > soft.d) soft = L; continue; }
     if (!best || L.d > best.d || (L.d === best.d && (L.st || 0) > (best.st || 0))) best = L;
   }
+  best = best || soft;
   return best ? { d: best.d, sets: best.ex[id].filter((x) => x && x.k && !x.u) } : null;
 }
 const r25 = (w) => Math.round(w / 2.5) * 2.5;
@@ -420,7 +422,7 @@ const isGymSes = (sid, ds) => sid !== 'mob' && !(sid === 'dom' && P.ses.dom === 
 // ćwiczenie domyślne: w kolejnych blokach izolacje zmieniają się na inne popularne warianty
 function defOpt(sid, slot, ds) {
   const sl = P.slots[slot], b = phase(ds).block || 1;
-  if (b < 2 || sl.ramp || /^g[A-F]h_/.test(slot) || !isGymSes(sid, ds) || !(P.ses[sid].main || []).some((x) => [].concat(x).includes(slot))) return sl.o[0][0];
+  if (sl.lib || b < 2 || sl.ramp || /^g[A-F]h_/.test(slot) || !isGymSes(sid, ds) || !(P.ses[sid].main || []).some((x) => [].concat(x).includes(slot))) return sl.o[0][0];
   const taken = new Set((P.ses[sid].main || []).flat().filter((x) => x !== slot).map((x) => P.slots[x].o[0][0]));
   const L = sl.o.filter((o, i) => i === 0 || (rankOf(o[0]) === 0 && !taken.has(o[0]))).slice(0, 3);
   return L[(b - 1) % L.length][0];
@@ -428,6 +430,7 @@ function defOpt(sid, slot, ds) {
 function shiftRx(rx, d) { if (!d || rx[0] === 't') return rx; const r = parseRx(rx); if (r.time) return rx; const lo = Math.max(4, r.lo + d), hi = Math.max(lo + 1, r.hi + d); return r.lo === r.hi ? String(Math.max(4, r.lo + d)) : lo + '–' + hi; }
 function tune(it, ds) { // dawka wg celu i bloku
   if (it.blk !== 'main' || isOwnSl(it.slot)) return it;
+  const SL = P.slots[it.slot]; if (SL.lib) { if (SL.wave && it.id === SL.o[0][0]) { const w = phase(ds).wc, v = SL.wave[w === 8 ? 0 : Math.max(0, w - 1) % 3]; it.o = [it.id, v[0], v[1]]; } return it; } // gotowy plan ma własne zakresy
   const e = EX(it.id), c = cycOf(phase(ds).block), g = S.plan ? '' : S.prof.goal || 'masa', soft = S.plan && (S.plan.ans.gentle || S.plan.ans.youth || S.plan.ans.lvl === 'start'); let [id, n, rx] = it.o, rest = it.rest;
   if (e.t === 'kg' || e.t === 'as') {
     const strong = it.ramp, d = (strong ? (soft ? 0 : c.ramp || 0) + (g === 'sila' ? -2 : 0) : (c.reps || 0));
@@ -769,9 +772,9 @@ function prepPool(kind, a, kit, want, home) {
 const CARD = (id) => { const e = P.ex[id]; return e.t === 'cardio' || (e.t === 'time' && parseRx(baseDose(id)[2]).sec >= 120); };
 const GM = { back: ['lats', 'traps', 'erect'], chest: ['chest', 'delt_f'], shoulder: ['delt_s', 'delt_r', 'delt_f'], arms: ['biceps', 'triceps', 'forearm'], abs: ['abs', 'obliq'], legs: ['quads', 'hams', 'glutes', 'hipflex', 'calves', 'adduct'] };
 function buildSes(key, roles, T, a, st, kit, home, slots) {
-  st.ses = new Set(); const pre = 'g' + key + (home ? 'h' : ''), S0 = { letter: key[0], title: T.t, tone: T.tone, kind: home ? 'home' : 'gym', note: '', gen: 1, warm: [], pre: [], main: [], post: [] };
+  st.ses = new Set(st.keep || []); const pre = 'g' + key + (home ? 'h' : ''), S0 = { letter: key[0], title: T.t, tone: T.tone, kind: home ? 'home' : 'gym', note: '', gen: 1, warm: [], pre: [], main: [], post: [] };
   const add = (blk, i, ids, dose, rest, x) => { const sl = pre + '_' + blk.slice(0, 2) + i; slots[sl] = Object.assign({ o: ids.map(dose), rest }, x || {}); S0[blk].push(sl); ids.forEach((id) => { st.ses.add(id); st.all.add(id); }); st.def.add(ids[0]); return sl; };
-  const groups = [...new Set(roles.map((r) => ROLE[r].g))], want = groups.flatMap((g) => GM[g]);
+  const groups = st.groups || [...new Set(roles.map((r) => ROLE[r].g))], want = groups.flatMap((g) => GM[g]);
   const mm = []; let i = 0; const target = roles.length, got = new Set(), FILL = roles.some((r) => ROLE[r].g === 'legs') ? ['lunge', 'glute', 'squat', 'kflex', 'cext', 'abd', 'low', 'cflex', 'hpress', 'rear', 'crot'] : ['rear', 'hpress', 'low', 'cext', 'vpress', 'crot', 'glute', 'cflex', 'hpull', 'lunge'];
   for (const r of roles.concat(FILL, a.old ? [] : Object.keys(ROLE))) { if (got.has(r) || i >= target) continue; const ids = pick7(rolePool(r, a, kit, home), st) || pick7(rolePool(r, a, kit, home, 1), st); if (!ids) { st.miss.push(key + ':' + r); continue; } got.add(r); const main = ROLE[r].k === 'main', sl = add('main', i, ids, (id) => doseGen(id, r, a, i), restGen(r, a), { ramp: main && i < 2 && P.ex[ids[0]].t === 'kg' ? 1 : 0, role: r }); mm.push([sl, r]); i++; }
   // rozgrzewka: 1 ogólna + 1 aktywacja
@@ -1246,7 +1249,7 @@ function heroHtml(ds, sid) {
       if (prog) { const pd = setsDone(L), pt = Math.max(pd, plannedSets(sid, ds)); h += `<div class="prog"><i style="width:${Math.round(pd / pt * 100)}%"></i></div>`; }
       h += `<button type="button" class="btn pri" data-act="start" data-sid="${sid}" data-ds="${ds}">${icon('play')}${prog ? 'Kontynuuj trening' : 'Rozpocznij trening'}</button>`;
       const qa = (act, ic, n) => `<button type="button" class="press" data-act="${act}" data-sid="${sid}" data-ds="${ds}">${icon(ic)}<span>${n}</span></button>`;
-      if (sid !== 'mob') h += placeSeg(sid, ds) + avoidLine(ds);
+      if (sid !== 'mob') h += placeSeg(sid, ds) + avoidLine(ds) + (ds >= TODAY ? focusLine(sid, ds) : '');
       h += `<div class="qa">` + qa('preview', 'list', 'Podgląd') + (ds <= TODAY ? qa('markdone', 'check', 'Zalicz') : '') + (sid !== 'mob' ? qa('avoid', 'body', 'Omiń mięśnie') + qa('rest', 'moon', 'Dzień wolny') : '') + '</div>';
     }
     return h + '</div>';
@@ -1257,6 +1260,7 @@ function heroHtml(ds, sid) {
   if (sid === 'pool') h += `<button type="button" class="btn ${pdone ? 'sec2' : 'pri'}" data-act="pool" data-ds="${ds}" style="--c:var(--abs)">${icon('check')}${pdone ? 'Basen zaliczony' : 'Oznacz basen jako zrobiony'}</button>`;
   const mL = S.logs[logKey('mob', ds)];
   h += `<button type="button" class="btn ${sid === 'pool' ? 'ghost' : 'pri'}" data-act="${mL && mL.fin ? 'logview' : 'start'}" data-sid="mob" data-ds="${ds}" data-k="${logKey('mob', ds)}" style="--c:var(--legs)">${mL && mL.fin ? 'Mobilność zrobiona · ' + esc(logSummary(mL)) : 'Postawa i mobilność · ok. ' + estMin('mob') + ' min'}</button>`;
+  if (today && !(S.logs[logKey('ext', ds)] && isDone(S.logs[logKey('ext', ds)])) && S.xd !== TODAY) h += `<button type="button" class="btn ghost" data-act="focus" data-sid="off" data-ds="${ds}">${icon('target')}Trening wybranej partii</button>`;
   return h + '</div>';
 }
 function missedList() {
@@ -1385,7 +1389,7 @@ function extDaySheet(own) {
 RENDER.plan = function () {
   const mon = addD(monOf(parseD(TODAY)), wOff * 7), days = weekDates(mon);
   let h = lt('Blok ' + phase(days[0]).block + ' · tydzień ' + (phase(days[0]).wc || '–') + ' · ' + esc(phase(days[0]).name), 'Plan');
-  h += `<div class="seg" role="tablist">${[['week', 'Tydzień'], ['g8', 'Rok'], ['ses', 'Treningi']].map(([k, n]) => `<button type="button" class="${planSeg === k ? 'on' : ''}" data-act="pseg" data-k="${k}">${n}</button>`).join('')}</div>`;
+  h += `<div class="seg" role="tablist">${[['week', 'Tydzień'], ['g8', 'Rok'], ['ses', 'Treningi'], ['lib', 'Gotowe']].map(([k, n]) => `<button type="button" class="${planSeg === k ? 'on' : ''}" data-act="pseg" data-k="${k}">${n}</button>`).join('')}</div>`;
   if (planSeg === 'week') {
     const lab = wOff === 0 ? 'Ten tydzień' : wOff === 1 ? 'Przyszły tydzień' : wOff === -1 ? 'Poprzedni tydzień' : '';
     h += `<div class="wnav" style="margin-top:16px"><button type="button" data-act="wprev" aria-label="Poprzedni tydzień">${icon('chevL')}</button><span>${lab ? lab + ' · ' : ''}${dshort(days[0])}–${dshort(days[6])}</span><button type="button" data-act="wnext" aria-label="Następny tydzień">${icon('chev')}</button></div>`;
@@ -1403,6 +1407,7 @@ RENDER.plan = function () {
       const on = phase().wc >= a && phase().wc <= b;
       return `<div class="row"><span class="chip${on ? ' c' : ''}" style="--c:var(--acc);min-width:62px;justify-content:center">T${a}${b > a ? '–' + b : ''}</span><span class="dt"><b>${n}</b><small>${d}</small></span></div>`;
     }).join('') + '</div>';
+  } else if (planSeg === 'lib') { h += libHtml();
   } else {
     h += `<div style="margin-top:16px">${sesCardsHtml()}</div>` + (S.plan ? '' : `<h3 class="sec">Dodatkowy trening</h3>` + extCardHtml()) + owHtml();
     h += `<p class="foot">Każdy trening z planu ma rozgrzewkę, rozciąganie w ruchu przed częścią główną i rozciąganie statyczne na koniec. Każde ćwiczenie w planie ma 6 zamienników.</p>`;
@@ -1424,6 +1429,188 @@ function daySheet(ds) {
   if (has(S.ovr, ds)) h += `<button type="button" class="btn ghost" data-act="resetday" data-ds="${ds}" style="margin-top:12px">Przywróć domyślny (${esc(TT[S.tpl[dowOf(ds)]])})</button>`;
   if (st[0] === 'miss') h += `<button type="button" class="btn ghost" data-act="skipday" data-ds="${ds}">Pomiń ten trening</button>`;
   openSheet(h, { title: DFULL[d.getDay()][0].toUpperCase() + DFULL[d.getDay()].slice(1) + ', ' + d.getDate() + ' ' + MN[d.getMonth()] });
+}
+
+// ===== gotowe plany wg metod znanych trenerów =====
+// Treningi, nazwy, opisy i plakaty są własne. Od autora metody pochodzi tylko ogólna zasada (podział tygodnia, zakres powtórzeń, sposób dokładania), z podpisem i linkiem.
+// Ćwiczenie: rola:id:serie:powtórzenia:przerwa[:r = serie wstępne, w = fala 3 tygodni]
+const LIBP = [
+  { id: 'fala', n: 'Fala', by: 'Jim Wendler', m: '5/3/1', who: 'Były trójboista, autor metody 5/3/1', g: 'sila', lvl: 'start', d: [1, 3, 5], min: 60, c: ['#F2E9D8', '#CE3A1A', '#14213D', '#14213D'], src: 'https://www.jimwendler.com/blogs/jimwendler-com/101065094-5-3-1-for-a-beginner',
+    lead: 'Co tydzień mniej powtórzeń i większy ciężar, po trzech tygodniach fala rusza od nowa. Zaczynasz celowo za lekko, dzięki temu długo rośniesz bez ściany.',
+    r: ['Tydzień 1 to piątki, tydzień 2 trójki, tydzień 3 serie po 5, 3 i 1.', 'Startuj od ok. 90% tego, co naprawdę podniesiesz. Duma poczeka.', 'Po fali dodaj 2,5 kg w wyciskaniach i 5 kg w przysiadzie i martwym ciągu.'],
+    s: [['Przysiad i ławka', 'legs', 'squat:squat_bb:3:5:180:rw hpress:bench_press:3:5:150:rw hpull:row_1arm:3:10–12:75 rear:face_pull:3:15–20:45 cext:plank:3:t40:45'], ['Martwy ciąg i barki', 'back', 'hinge:deadlift:3:5:180:rw vpress:ohp_bb:3:5:150:rw vpull:pulldown_v:3:10–12:75 lunge:split_squat_db:2:10–12:75 cflex:hanging_knee:3:10–15:45'], ['Ławka i przysiad', 'chest', 'hpress:bench_press:3:5:150:rw squat:squat_bb:3:5:180:rw hpull:cable_row:3:10–12:75 tri:pushdown:2:12–15:45 bi:db_curl:2:12–15:45']] },
+  { id: 'pietra', n: 'Trzy piętra', by: 'Cody Lefever', m: 'GZCL', who: 'Trójboista i trener, twórca metody GZCL', g: 'sila', lvl: 'start', d: [1, 2, 4, 6], min: 55, c: ['#101B2D', '#F5B82E', '#E9EEF5'], src: 'https://thefitness.wiki/routines/gzclp/',
+    lead: 'Każdy trening ma trzy piętra: jedno ciężkie ćwiczenie, jedno średnie i lekkie dodatki. Im lżej, tym więcej powtórzeń, mniej więcej jak 1 do 2 do 3.',
+    r: ['Piętro 1: ciężko, 5 serii po 3, długie przerwy.', 'Piętro 2: 3 serie po 10 w innym dużym ruchu.', 'Piętro 3: po 15 i więcej, blisko zmęczenia. Dodawaj ciężar, gdy ostatnia seria idzie lekko.'],
+    s: [['Ciężki przysiad', 'legs', 'squat:squat_bb:5:3:180:r ipress:incline_press:3:10:90 hpull:machine_row:3:15–20:60 calf:calf_seated:3:15–20:45'], ['Ciężkie barki', 'shoulder', 'vpress:ohp_bb:5:3:150:r hinge:rdl_bb:3:10:120 vpull:pulldown:3:15–20:60 cflex:cable_crunch:3:12–15:45'], ['Ciężka ławka', 'chest', 'hpress:bench_press:5:3:150:r squat:leg_press:3:10:120 rear:rear_delt:3:15–20:45 tri:oh_tri:3:15–20:45'], ['Ciężki martwy ciąg', 'back', 'hinge:deadlift:5:3:180:r vpress:ohp_db:3:10:90 vpull:pulldown_under:3:15–20:60 bi:cable_curl:3:15–20:45']] },
+  { id: 'sztanga', n: 'Pierwsza sztanga', by: 'Mark Rippetoe', m: 'Progresja liniowa', who: 'Trener siły, autor „Starting Strength”', g: 'sila', lvl: 'start', d: [1, 3, 5], min: 60, c: ['#C9D6DF', '#1E2022', '#E4572E'], src: 'https://startingstrength.com/get-started/programs',
+    lead: 'Mało ćwiczeń, za to na każdym treningu trochę ciężej. Dla osób, które zaczynają i chcą szybko nauczyć się podstaw.',
+    r: ['Przysiad jest na każdym treningu, bo uczy najwięcej.', 'Dodaj 2,5 kg, gdy wszystkie serie wyjdą czysto. W wyciskaniach wystarczy 1–2 kg.', 'Gdy trzy razy z rzędu utkniesz, zdejmij 10% i idź w górę jeszcze raz.'],
+    s: [['Przysiad, ławka, ciąg', 'legs', 'squat:squat_bb:3:5:180:r hpress:bench_press:3:5:180:r hinge:deadlift:1:5:180:r cext:plank:3:t30:45'], ['Przysiad, barki, drążek', 'shoulder', 'squat:squat_bb:3:5:180:r vpress:ohp_bb:3:5:180:r vpull:chinup_assist:3:6–8:120 low:back_ext:3:10–12:60'], ['Przysiad, ławka, wiosło', 'chest', 'squat:squat_bb:3:5:180:r hpress:bench_press:3:5:180:r hpull:row_bb:3:6–8:120 cflex:hanging_knee:3:10–12:45']] },
+  { id: 'piatki', n: 'Piątki', by: 'Reg Park', m: '5 × 5', who: 'Trzykrotny Mr. Universe, idol młodego Arnolda', g: 'masa', lvl: 'mid', d: [1, 3, 5], min: 70, c: ['#C8341C', '#FFF3E0', '#3A0D08'], src: 'https://www.muscleandstrength.com/node/49409',
+    lead: 'Pięć serii po pięć w kilku wielkich ćwiczeniach, całe ciało trzy razy w tygodniu. Siła i masa bez rozdrabniania się.',
+    r: ['Dwie pierwsze serie rozgrzewają, trzy ostatnie są tym samym ciężarem roboczym.', 'Zrobisz 3 × 5 bez straty techniki: następnym razem więcej na sztandze.', 'Między trzema ciężkimi seriami odpoczywaj 3–5 minut.'],
+    s: [['Piątki: przysiad i ławka', 'legs', 'low:back_ext:3:10:60 squat:squat_bb:5:5:180:r hpress:bench_press:5:5:180:r hpull:row_bb:3:8–10:90 calf:calf:3:15–20:45'], ['Piątki: ciąg i barki', 'back', 'hinge:deadlift:5:5:180:r vpress:ohp_bb:5:5:150:r vpull:pullup:3:6–10:90 bi:ezcurl:3:8–10:60 cext:ab_wheel:3:8–12:45'], ['Piątki: przód i skos', 'chest', 'low:back_ext:3:10:60 squat:front_squat:5:5:180:r ipress:incline_bb:5:5:150:r hpull:tbar_row:3:8–10:90 tri:skull:3:8–10:60']] },
+  { id: 'bieguny', n: 'Dwa bieguny', by: 'Brandon Campbell', m: 'PHUL', who: 'Edukator siłowy, twórca układu PHUL', g: 'masa', lvl: 'mid', d: [1, 2, 4, 5], min: 65, c: ['#1B1B3A', '#FF5E5B', '#D8F3FF'], src: 'https://www.muscleandstrength.com/workouts/phul-workout',
+    lead: 'Dwa dni ciężkie i dwa dni na objętość. Góra i dół wracają dwa razy w tygodniu, za każdym razem z innej strony.',
+    r: ['W dni siłowe myśl o ciężarze: 3–6 powtórzeń i pełny odpoczynek.', 'W dni masowe myśl o mięśniu: 8–15 powtórzeń, krócej.', 'Najpierw dobij do górnej granicy powtórzeń, potem dodaj ciężar.'],
+    s: [['Góra: siła', 'chest', 'hpress:bench_press:4:3–5:180:r hpull:row_bb:4:3–5:150:r vpress:ohp_db:3:5–8:120 vpull:pulldown:3:6–8:90 bi:ezcurl:2:6–10:60 tri:skull:2:6–10:60'], ['Dół: siła', 'legs', 'squat:squat_bb:4:3–5:180:r hinge:deadlift:3:3–5:180:r lunge:split_squat_db:3:8–10:90 kflex:leg_curl:3:6–10:75 calf:calf:4:8–10:45'], ['Góra: objętość', 'back', 'ipress:incline_press:4:8–12:90 hpull:cable_row:4:8–12:90 fly:cable_fly:3:12–15:60 vpull:pullover:3:10–15:60 side:lateral_raise:4:12–15:45 bi:incline_curl:3:10–12:45 tri:pushdown:3:10–15:45'], ['Dół: objętość', 'legs', 'squat:hack_squat:4:8–12:120:r hinge:rdl_bb:3:8–12:105 kext:leg_extension:3:12–15:60 kflex:leg_curl_seated:3:12–15:60 glute:hip_thrust:3:10–12:75 calf:calf_seated:4:12–15:45']] },
+  { id: 'fronty', n: 'Pięć frontów', by: 'Layne Norton', m: 'PHAT', who: 'Doktor nauk żywieniowych, kulturysta i trójboista', g: 'masa', lvl: 'pro', adv: 1, d: [1, 2, 4, 5, 6], min: 60, c: ['#0E3B2E', '#E9FF70', '#F4F1DE'], src: 'https://biolayne.com/articles/training/phat-power-hypertrophy-adaptive-training/',
+    lead: 'Dwa dni siłowe otwierają tydzień, trzy dni objętości go domykają. Dni objętości zaczynają się szybkimi, lekkimi trójkami. Dużo pracy, dla osób ze stażem.',
+    r: ['W dniach siłowych 3–5 powtórzeń w głównym ćwiczeniu.', 'Szybkie trójki robisz z ok. 65–70% ciężaru z dnia siłowego i każde powtórzenie ma być dynamiczne.', 'Zmęczenie narasta. Lżejszy ósmy tydzień jest obowiązkowy, nie opcjonalny.'],
+    s: [['Góra: ciężko', 'back', 'hpull:row_bb:3:3–5:180:r hpress:db_bench:3:3–5:180:r vpull:pullup:2:6–10:120 vpress:ohp_machine:3:6–10:90 bi:ezcurl:3:6–10:60 tri:close_bench:3:6–10:75'], ['Dół: ciężko', 'legs', 'squat:squat_bb:3:3–5:210:r hinge:rdl_bb:3:5–8:150:r squat:leg_press:2:6–10:120 kflex:leg_curl:2:6–10:75 calf:calf:3:6–10:60'], ['Plecy i barki: objętość', 'shoulder', 'hpull:machine_row:5:3:60 vpull:pulldown_wide:3:8–12:75 hpull:cable_row:3:8–12:75 side:lateral_raise:3:12–20:45 rear:rear_delt:3:12–20:45 vpress:arnold:3:8–12:75'], ['Nogi: objętość', 'legs', 'squat:smith_squat:5:3:75 squat:leg_press:3:10–15:90 kext:leg_extension:3:15–20:60 kflex:leg_curl_seated:3:12–15:60 glute:hip_thrust:3:8–12:90 calf:calf_seated:4:12–15:45'], ['Klatka i ręce: objętość', 'chest', 'hpress:bench_press:5:3:60:r ipress:incline_press:3:8–12:75 fly:cable_fly:3:12–15:60 bi:preacher:3:8–12:60 bi:hammer:2:12–15:45 tri:oh_tri:3:8–12:60 tri:pushdown_bar:2:12–15:45']] },
+  { id: 'zlota', n: 'Złota era', by: 'Arnold Schwarzenegger', m: 'Podział na przeciwne partie', who: 'Siedmiokrotny Mr. Olympia', g: 'masa', lvl: 'pro', adv: 1, d: [1, 2, 3, 4, 5, 6], min: 60, c: ['#F2A516', '#7A1F0B', '#FFF1CF'], src: 'https://legionathletics.com/arnold-split',
+    lead: 'Klatka z plecami, barki z rękami, osobno nogi, a potem wszystko drugi raz. Wysoka objętość w duchu lat siedemdziesiątych, tu przycięta do rozsądnych rozmiarów.',
+    r: ['Łącz przeciwne partie: gdy jedna pracuje, druga odpoczywa.', 'Pierwsza połowa tygodnia cięższa, druga lżejsza i z większą liczbą powtórzeń.', 'Sześć treningów wymaga snu i jedzenia. Gdy ich brakuje, wybierz plan na cztery dni.'],
+    s: [['Klatka i plecy, ciężej', 'chest', 'hpress:bench_press:4:6–10:120:r vpull:pullup:4:6–10:90 ipress:incline_bb:3:8–10:90 hpull:tbar_row:3:8–10:90 fly:db_fly_flat:3:10–12:60 cflex:hanging_knee:3:12–15:30'], ['Barki i ręce, ciężej', 'shoulder', 'vpress:ohp_bb:4:6–10:120:r side:lateral_raise:4:10–12:45 bi:bb_curl:3:8–10:60 tri:close_bench:3:8–10:75 bi:incline_curl:3:10–12:45 tri:oh_tri_db:3:10–12:45'], ['Nogi, ciężej', 'legs', 'squat:squat_bb:4:6–10:150:r hinge:rdl_bb:3:8–10:120:r lunge:walking_lunge:3:10–12:75 kflex:leg_curl:3:10–12:60 calf:calf:5:12–15:45'], ['Klatka i plecy, lżej', 'back', 'ipress:incline_press:4:10–12:75 hpull:cable_row:4:10–12:75 fly:cable_fly:3:12–15:45 vpull:db_pullover:3:12–15:60 cext:ab_wheel:3:10–12:45'], ['Barki i ręce, lżej', 'arms', 'vpress:arnold:3:10–12:75 rear:rear_delt:4:12–15:45 side:cable_lateral:3:12–15:45 bi:concentration_curl:3:12–15:45 tri:pushdown:3:12–15:45 bi:reverse_curl:2:12–15:45'], ['Nogi, lżej', 'legs', 'squat:front_squat:3:8–12:120:r kext:leg_extension:4:12–15:60 kflex:leg_curl_seated:4:12–15:60 low:back_ext:3:12–15:60 calf:calf_seated:4:15–20:45']] },
+  { id: 'jedna', n: 'Jedna seria', by: 'Dorian Yates', m: 'Krew i pot, mała objętość', who: 'Sześciokrotny Mr. Olympia', g: 'masa', lvl: 'pro', adv: 1, d: [1, 2, 4, 6], min: 45, c: ['#17181A', '#F4F4F2', '#C4161C'], src: 'https://www.setforset.com/blogs/news/dorian-yates-blood-and-guts',
+    lead: 'Rozgrzewasz się porządnie, a potem robisz jedną serię, po której nie ma już nic do dodania. Krótko, ciężko i z długim odpoczynkiem między treningami.',
+    r: ['Serie wstępne są do połowy wysiłku. Liczy się ta jedna.', 'Opuszczaj ciężar wolno, 3–4 sekundy.', 'Do upadku tylko na maszynach i wyciągach. Przy wolnej sztandze zostaw jedno powtórzenie albo miej asekurację.'],
+    s: [['Klatka i biceps', 'chest', 'ipress:incline_press:2:6–8:180:r hpress:chest_press_m:1:6–8:150:r fly:cable_fly:1:10–12:120 bi:incline_curl:1:6–8:120 bi:preacher_m:1:8–10:90 cflex:cable_crunch:2:12–15:60'], ['Nogi', 'legs', 'kext:leg_extension:1:12–15:120 squat:leg_press:2:10–12:210:r squat:hack_squat:1:8–10:180:r kflex:leg_curl:1:8–10:120 hinge:db_rdl:1:8–10:120 calf:calf:2:10–12:90'], ['Plecy', 'back', 'vpull:machine_pullover:1:8–12:150 vpull:pulldown_under:2:8–10:150:r hpull:machine_row:1:8–10:150:r hpull:cable_row_1arm:1:8–10:120 rear:rear_delt:1:10–12:90 low:back_ext:1:10–15:90'], ['Barki i triceps', 'shoulder', 'vpress:ohp_machine:2:8–10:150:r side:lateral_machine:1:10–12:120 side:cable_lateral:1:12–15:90 tri:pushdown_bar:1:10–12:120 tri:oh_tri_1arm:1:10–12:90 trap:shrug_bb:1:10–12:90']] },
+  { id: 'minimum', n: 'Minimum', by: 'Mike Mentzer', m: 'Heavy Duty', who: 'Mr. Universe z maksymalną notą, teoretyk treningu HIT', g: 'masa', lvl: 'mid', adv: 1, d: [1, 4, 6], min: 35, c: ['#DAD7CD', '#22333B', '#EAAC8B'], src: 'https://legionathletics.com/mike-mentzer-workout-routine',
+    lead: 'Najmniejsza dawka, która jeszcze działa: kilka ćwiczeń, po jednej bardzo ciężkiej serii. Dobry, gdy masz mało czasu albo wolno się regenerujesz.',
+    r: ['Jedna seria, prawie do upadku, wolno i bez szarpania.', 'Jeśli dwa razy z rzędu nie idzie do przodu, dodaj dzień odpoczynku, nie serię.', 'Uczciwie: badania częściej wskazują, że więcej serii daje więcej masy. To plan na oszczędność czasu.'],
+    s: [['Klatka i plecy', 'chest', 'fly:cable_fly:1:8–12:60 ipress:incline_machine:1:6–10:150:r vpull:pulldown_under:1:6–10:150:r hpull:hammer_row:1:8–10:120 low:back_ext:1:10–15:60'], ['Nogi i brzuch', 'legs', 'kext:leg_extension:1:10–15:60 squat:leg_press:1:8–12:180:r kflex:leg_curl_seated:1:8–12:120 calf:calf_press:1:12–20:90 cflex:cable_crunch:1:12–20:60'], ['Barki i ręce', 'arms', 'side:lateral_machine:1:8–12:90 rear:rear_delt:1:8–12:90 vpress:ohp_machine:1:6–10:120:r bi:machine_curl:1:6–10:120 tri:pushdown_bar:1:8–12:90 tri:dips_m:1:6–10:90']] },
+  { id: 'setka', n: 'Setka', by: 'Charles Poliquin', m: '10 × 10', who: 'Trener olimpijczyków, spopularyzował niemiecki trening objętościowy', g: 'masa', lvl: 'mid', adv: 1, d: [1, 3, 5], min: 60, c: ['#2F5DFF', '#FFFFFF', '#FFD400'], src: 'https://www.bodybuilding.com/fun/build-max-muscle-with-german-volume-training.html',
+    lead: 'Dziesięć serii po dziesięć w jednym głównym ćwiczeniu, zawsze tym samym ciężarem. Pierwsze serie są łatwe, ostatnich nie zapomnisz.',
+    r: ['Weź ciężar, który podniesiesz ok. 20 razy, czyli mniej więcej 60% maksimum.', 'Przerwy 60–90 sekund, pilnuj zegarka.', 'Ciężar rośnie dopiero, gdy wyjdzie pełne 10 × 10. Po 4–6 tygodniach zmień plan.'],
+    s: [['Setka w wyciskaniu', 'chest', 'hpress:bench_press:10:10:90:r hpull:row_chest:4:10:75 fly:cable_fly:3:12–15:60 rear:face_pull:3:15–20:45'], ['Setka w przysiadzie', 'legs', 'squat:smith_squat:10:10:90:r kflex:leg_curl:4:10:75 calf:calf:3:15–20:45 cflex:hanging_knee:3:12–15:45'], ['Setka w ściąganiu', 'back', 'vpull:pulldown:10:10:90 vpress:ohp_db:4:10:75 bi:db_curl:3:10–12:45 tri:oh_tri:3:10–12:45']] },
+  { id: 'kierunki', n: 'Trzy kierunki', by: 'Bret Contreras', m: 'Zasada trzech części', who: 'Doktor biomechaniki sportu, spopularyzował hip thrust', g: 'masa', lvl: 'start', d: [1, 3, 5], min: 60, c: ['#FFB3C7', '#5A0F3C', '#FF4D2E'], src: 'https://bretcontreras.com/the-glute-guys-secrets-the-art-of-glute-building-part-ii-programming/',
+    lead: 'Pośladki pracują w trzech kierunkach: w górę, w przód i w bok. Każdy trening zbiera po trochu z każdego, a góra ciała dostaje solidne minimum.',
+    r: ['Jedna trzecia serii pionowo, jedna trzecia poziomo, jedna trzecia w bok.', 'Na górze ruchu zatrzymaj napięcie na sekundę.', 'Tylko część serii blisko upadku. Ruchy w bok zniosą więcej, przysiady mniej.'],
+    s: [['Mocno w przód', 'legs', 'glute:hip_thrust:4:6–10:120:r squat:goblet:3:8–12:90 abd:hip_abduction_m:3:15–25:45 hpull:cable_row:3:8–12:75 hpress:db_bench:2:8–12:75'], ['Mocno w górę', 'legs', 'squat:squat_bb:3:6–10:150:r hinge:db_rdl:3:8–12:105 glute:glute_kickback_cable:3:12–15:60 abd:side_abduction:3:15–25:45 vpull:pulldown:3:8–12:75'], ['Mocno w bok', 'legs', 'abd:hip_abduction_m:4:12–20:60 glute:hip_thrust:4:10–15:90 lunge:bulgarian_split:3:8–12:90 vpress:ohp_db:3:8–12:75 cext:plank:3:t30:45']] },
+  { id: 'trojka', n: 'Pchaj, ciągnij, nogi', by: 'Metallicadpa', m: 'PPL z Reddita', who: 'Użytkownik r/Fitness, którego plan stał się klasykiem', g: 'masa', lvl: 'mid', d: [1, 2, 3, 4, 5, 6], min: 60, c: ['#5B2A86', '#F9F871', '#FF7AA2'], src: 'https://www.liftosaur.com/programs/metallicadpappl',
+    lead: 'Trzy rodzaje treningu, każdy dwa razy. Prosty do zapamiętania, a partie, które pracują razem, razem też odpoczywają.',
+    r: ['Pierwsze ćwiczenie dnia jest ciężkie, reszta po 8–12 i więcej.', 'W drugiej połowie tygodnia główne ćwiczenie się zmienia, żeby nic nie było przeciążone.', 'Wypadł dzień? Zrób następny w kolejce, nie nadrabiaj dwóch naraz.'],
+    s: [['Pchanie 1', 'chest', 'hpress:bench_press:4:5–8:150:r vpress:ohp_db:3:8–12:90 ipress:incline_press:3:8–12:90 side:lateral_raise:3:15–20:45 tri:pushdown:3:8–12:60'], ['Ciąganie 1', 'back', 'hinge:deadlift:3:5:180:r vpull:pulldown:3:8–12:75 hpull:cable_row:3:8–12:75 rear:face_pull:4:15–20:45 bi:hammer:3:8–12:60'], ['Nogi 1', 'legs', 'squat:squat_bb:4:5–8:180:r hinge:rdl_bb:3:8–12:120 squat:leg_press:3:8–12:105 kflex:leg_curl:3:8–12:60 calf:calf:4:8–12:45'], ['Pchanie 2', 'shoulder', 'vpress:ohp_bb:4:5–8:150:r hpress:db_bench:3:8–12:90 fly:cable_fly:3:12–15:60 side:cable_lateral:3:15–20:45 tri:oh_tri:3:8–12:60'], ['Ciąganie 2', 'back', 'hpull:row_bb:4:5–8:150:r vpull:pullup:3:6–10:90 hpull:row_chest:3:10–12:75 rear:rear_delt:3:15–20:45 bi:ezcurl:3:8–12:60'], ['Nogi 2', 'legs', 'squat:front_squat:3:6–10:150:r lunge:bulgarian_split:3:8–12:90 kext:leg_extension:3:12–15:60 kflex:leg_curl_seated:3:12–15:60 calf:calf_seated:4:12–15:45']] },
+  { id: 'zelazo', n: 'Bez żelaza', by: 'Społeczność r/bodyweightfitness', m: 'Masa własnego ciała', who: 'Kalistenika dla zwykłych ludzi', g: 'zdrowie', lvl: 'start', home: 1, d: [1, 3, 5], min: 45, c: ['#BFE3C0', '#1D3B2A', '#FF6B35'], src: 'https://www.reddit.com/r/bodyweightfitness/wiki/kb/recommended_routine/',
+    lead: 'Całe ciało trzy razy w tygodniu, w domu. Gdy wariant robi się łatwy, nie dokładasz ciężaru, tylko przechodzisz do trudniejszego.',
+    r: ['Wybierz wariant, który zrobisz 5–8 razy czysto.', 'Trzy serie po 8 bez walki: czas na trudniejszy zamiennik z listy.', 'Drążek lub kółka bardzo pomagają. Zaznacz je w Profilu w „Sprzęt w domu”.'],
+    s: [['Ciągnij i przysiadaj', 'back', 'vpull:pullup_band:3:5–8:90 lunge:split_squat_bw:3:8–12:60 hpress:pushup:3:6–12:60 low:superman_hold:3:10–15:45 cext:plank:3:t40:45'], ['Pchaj i zginaj', 'chest', 'hpress:pushup_incline:3:8–12:75 hpull:inv_row:3:5–8:90 glute:sl_bridge_hug:3:8–12:60 squat:air_squat:3:12–20:60 cext:side_plank:3:t25:45'], ['Wszystko po trochu', 'legs', 'squat:cossack:3:6–10:75 vpull:prone_lat_pull:3:10–15:60 tri:close_pushup:3:5–10:75 kflex:towel_leg_curl:3:6–10:60 cflex:hip_lift_vertical:3:8–12:45']] }
+];
+const LGO = { sila: 'Siła', masa: 'Masa', zdrowie: 'Sprawność' }, LLV = { start: 'Od zera', mid: 'Po kilku miesiącach', pro: 'Dla doświadczonych' }, LVO = { start: 0, mid: 1, pro: 2 };
+const libOf = (id) => LIBP.find((x) => x.id === id);
+const libItems = (s) => s.split(' ').map((x) => { const q = x.split(':'); return { r: q[0], id: q[1], n: +q[2], rx: q[3], rest: +q[4], f: q[5] || '' }; });
+// ---------- plakaty: płaskie figury policzone z zasady planu, bez zdjęć i cudzych znaków ----------
+const ART = {
+  fala: (a, b, c) => [[5, 10, 40, c], [3, 19, 84, b], [1, 50, 164, b]].map(([n, r, y, f]) => [...Array(n)].map((_, i) => `<circle cx="${120 + (i - (n - 1) / 2) * r * 2.6}" cy="${y}" r="${r}" fill="${f}"/>`).join('')).join(''),
+  pietra: (a, b, c) => `<path fill="${b}" d="M86 54h68v46H86z"/><path fill="${c}" d="M52 108h64v46H52zM124 108h64v46h-64z"/><path fill="none" stroke="${c}" stroke-width="3" d="M19.500 163.500h61v43h-61zM89.500 163.500h61v43h-61zM159.500 163.500h61v43h-61z"/>`,
+  sztanga: (a, b, c) => `<path fill="${b}" d="M0 132h240v8H0z"/><path fill="${b}" d="M44 68h22v136H44z"/><path fill="${c}" d="M74 92h14v88H74z"/>`,
+  piatki: (a, b, c) => [...Array(25)].map((_, i) => `<circle cx="${40 + i % 5 * 40}" cy="${52 + Math.floor(i / 5) * 40}" r="15" fill="${i > 9 ? b : 'none'}" stroke="${b}" stroke-width="3"/>`).join(''),
+  bieguny: (a, b, c) => `<path fill="${b}" d="M0 0h120v240H0z"/><path fill="${a}" d="M22 62h76v56H22zM22 128h76v56H22z"/>` + [...Array(28)].map((_, i) => `<circle cx="${143 + i % 4 * 24}" cy="${56 + Math.floor(i / 4) * 22}" r="6" fill="${c}"/>`).join(''),
+  fronty: (a, b, c) => `<path fill="${b}" d="M18 44h46v172H18zM72 70h46v146H72z"/>` + [0, 1, 2].map((i) => [0, 1, 2, 3].map((j) => `<path fill="${c}" d="M${130 + i * 34 + j * 7} ${96 - i * 22}h4v${120 + i * 22}h-4z"/>`).join('')).join(''),
+  zlota: (a, b, c) => [...Array(13)].map((_, i) => `<path fill="${b}" transform="rotate(${-90 + i * 15} 120 212)" d="M117 20l6 0l7 90h-20z"/>`).join('') + `<path fill="${c}" d="M48 212a72 72 0 0 1 144 0z"/><path fill="${b}" d="M0 212h240v6H0z"/>`,
+  jedna: (a, b, c) => [0, 1, 2, 4, 5].map((i) => `<path fill="none" stroke="${b}" stroke-opacity=".28" stroke-width="2" d="M${21 + i * 34} ${150 - (i < 3 ? i * 18 : 30)}h24V216h-24z"/>`).join('') + `<path fill="${c}" d="M122 32h26v184h-26z"/>`,
+  minimum: (a, b, c) => `<circle cx="120" cy="128" r="82" fill="none" stroke="${b}" stroke-width="2"/><circle cx="120" cy="46" r="13" fill="${b}"/><path stroke="${b}" stroke-width="2" d="M120 128V46"/><circle cx="120" cy="128" r="5" fill="${b}"/>`,
+  setka: (a, b, c) => [...Array(100)].map((_, i) => `<path fill="${i === 99 ? c : b}" d="M${31 + i % 10 * 18} ${40 + Math.floor(i / 10) * 18}h13v13h-13z"/>`).join(''),
+  kierunki: (a, b, c) => `<path fill="${b}" d="M104 130V76H82l38-44 38 44h-22v54z"/><path fill="${c}" d="M110 140v-0h54v-22l44 38-44 38v-22h-54z"/><path fill="none" stroke="${b}" stroke-width="5" d="M96 140L48 196M48 168v28h28"/>`,
+  trojka: (a, b, c) => `<path fill="${b}" d="M24 44h60l46 42-46 42H24l46-42z"/><path fill="${c}" d="M216 88h-60l-46 42 46 42h60l-46-42z"/><path fill="${b}" d="M36 150v28l42 40 42-40v-28l-42 40z"/>`,
+  zelazo: (a, b, c) => `<path fill="${b}" d="M0 46h240v9H0z"/><path fill="none" stroke="${b}" stroke-width="4" d="M84 55v76M156 55v76"/><circle cx="84" cy="158" r="27" fill="none" stroke="${c}" stroke-width="10"/><circle cx="156" cy="158" r="27" fill="none" stroke="${c}" stroke-width="10"/>`
+};
+const artSvg = (L) => `<svg viewBox="0 0 240 240" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${ART[L.id](...L.c)}</svg>`;
+// ---------- złożenie planu ----------
+function libAns(L, days) {
+  const u = S.plan ? S.plan.ans : { sex: S.prof.sex || 'm', age: num(S.prof.a) || 25, h: num(S.prof.h) || 175, w: latestBody('w') || 75, lvl: S.prof.lvl || 'mid', kit: S.prof.kit || [], seed: 7 };
+  const q = normAns(Object.assign({}, u)), a = normAns(Object.assign({}, JSON.parse(JSON.stringify(u)), { days: days || L.d, min: L.min, goal: L.g, place: L.home ? 'home' : 'gym', homeDays: [], prio: [], prioM: [], less: [], pace: 'mid' }));
+  a.lvl0 = q.lvl; if (!a.youth && !a.gentle && LVO[L.lvl] > LVO[a.lvl]) a.lvl = L.lvl; a.soft = a.youth || a.gentle; return a;
+}
+function libBlock(L) { // kiedy planu nie wolno włączyć
+  const a = libAns(L); if (S.prof.hold) return 'Najpierw potrzebna jest zgoda lekarza. Zaznaczysz ją w zakładce Dziś.';
+  if (L.adv && a.youth) return 'Ten plan jest dla dorosłych. Przed osiemnastką lepiej rosnąć na spokojniejszych planach, np. „Pierwsza sztanga” albo „Trzy kierunki”.';
+  if (L.adv && a.gentle) return 'Przy Twoich odpowiedziach o zdrowiu lub przerwie w treningu ten plan jest za ciężki. Wybierz spokojniejszy.'; return '';
+}
+function makeLib(L, days) {
+  const a = libAns(L, days), home = !!L.home, kit = home ? new Set(a.kit) : GYMKIT, slots = {}, ses = {}, tpl = {}, chg = [], miss = [], all = new Set();
+  L.s.forEach(([title, tone, str], i) => {
+    const key = LETS[i], pre = 'g' + key + (home ? 'h' : ''), I = libItems(str), used = new Set(), M = [];
+    for (const x of I) { const ok = exSafe(x.id, a) && kitOk(P.ex[x.id], kit) && !used.has(x.id); let id = x.id; if (!ok) { const mine = new Set(I.map((y) => y.id)), q = rolePool(x.r, a, kit, home).concat(rolePool(x.r, a, kit, home, 1)).find((y) => !used.has(y[1]) && !mine.has(y[1])); if (!q) { miss.push(x.id); continue; } id = q[1]; chg.push([x.id, id]); } used.add(id); M.push(Object.assign({}, x, { id })); }
+    const st = { all, def: new Set(), ses: new Set(used), miss: [] }, main = [];
+    M.forEach((x, j) => {
+      const e0 = P.ex[x.id], lo0 = a.soft ? 8 : 1, dose = (id) => { const e = P.ex[id]; let rx = x.rx; if (e.t === 'time') rx = e0.t === 'time' ? x.rx[0] === 't' ? x.rx : 't30' : 't30'; else if (rx[0] === 't') rx = '10–15'; const r = parseRx(rx); if (!r.time && (r.lo < lo0 || r.lo < 6 && id !== x.id && (e.sd || !isCompound(e) || e.t !== 'kg'))) rx = '8–10'; return [id, a.soft ? Math.min(x.n, 4) : x.n, rx]; };
+      st.ses.delete(x.id); const pool = [[99, x.id, 1]].concat(rolePool(x.r, a, kit, home).filter((y) => y[1] !== x.id)); let ids = pick7(pool, st); if (!ids) ids = pick7([[99, x.id, 1]].concat(rolePool(x.r, a, kit, home, 1).filter((y) => y[1] !== x.id)), st); if (!ids) ids = [x.id];
+      const sl = pre + '_ma' + j; slots[sl] = { o: ids.map(dose), rest: x.rest, role: x.r, lib: 1, ramp: x.f.includes('r') && e0.t === 'kg' ? 1 : 0 }; if (x.f.includes('w') && !a.soft && e0.t === 'kg') slots[sl].wave = [[3, '5'], [3, '3'], [3, '1–5']]; main.push(sl); ids.forEach((id) => st.ses.add(id));
+    });
+    st.keep = [...st.ses]; st.groups = [...new Set(M.map((x) => ROLE[x.r].g))]; const S0 = buildSes(key, [], { t: title, tone }, a, st, kit, home, slots); S0.main = main; S0.groups = st.groups; S0.note = L.r[i % L.r.length]; ses[key] = S0; tpl[a.days[i]] = key; });
+  for (const d of [1, 2, 3, 4, 5, 6, 0]) if (!(d in tpl)) tpl[d] = 'off';
+  const p = { type: 'gen', v: 2, lib: L.id, made: TODAY, ans: a, ses, slots, tpl, miss, chg, days: a.days.length, fit: 1, lim: [] }; p.vol = planVol(p); p.mv = planMV(p); p.W = p.mv; p.split = L.m;
+  p.why = [['Metoda', `${L.m}, ${L.by}. ${L.lead}`]].concat(L.r.map((x, i) => ['Zasada ' + (i + 1), x]), chg.length ? [['Dopasowanie', `${chg.length} ${pl(chg.length, 'ćwiczenie zamienione', 'ćwiczenia zamienione', 'ćwiczeń zamienionych')} ze względu na Twoje odpowiedzi lub sprzęt.`]] : []); return p;
+}
+// ---------- włączanie i powrót ----------
+function useLib(L, days) {
+  const p = makeLib(L, days), cur = S.plan; if (!cur || !cur.lib) S.planBase = { plan: cur || null, tpl: Object.assign({}, S.tpl), ovr: Object.assign({}, S.ovr), swap: Object.assign({}, S.swap), avoid: Object.assign({}, S.avoid), lock: S.prof.lock || 0 };
+  usePlan(p, 0); save(); closeAll(); refreshAll(); showTab('today'); toast(`Plan „${L.n}” włączony`);
+}
+async function baseBack() {
+  const b = S.planBase, keep = S.planPrev, cur = S.plan; if (!b) return; if (RUN) { toast('Najpierw zakończ trwający trening', 'warn'); return; } S.planPrev = b; await planBack(); if (S.plan === cur) { S.planPrev = keep; return; }
+  for (const d in b.ovr || {}) if (d >= TODAY) S.ovr[d] = b.ovr[d]; for (const k in b.swap || {}) if (/\|g[A-F]h?_/.test(k)) S.swap[k] = b.swap[k]; for (const d in b.avoid || {}) if (d >= TODAY) S.avoid[d] = b.avoid[d]; if (b.lock) S.prof.lock = 1; delete S.planBase; applyPlan(); save(); refreshAll();
+}
+// ---------- mocny brzuch: pojedyncze treningi do zrobienia dziś albo w wybrany dzień ----------
+const ABSP = [
+  { id: 'stal', n: 'Stal', by: 'Nasz układ', m: 'Z ciężarem', min: 35, lvl: 'mid', c: ['#D5DBE1', '#191B1F', '#E0431B'], lead: 'Brzuch trenowany jak każdy inny mięsień: z oporem, w umiarkowanych powtórzeniach i z dokładaniem kilogramów.', r: ['Zwijaj żebra do miednicy, nie ciągnij rękami.', 'Gdy zrobisz górną granicę we wszystkich seriach, dołóż najmniejszy krążek.'], it: 'cable_crunch:4:8–12:75 hanging_knee:4:8–12:75 ab_wheel:3:8–10:75 cable_chop:3:10–12:45 suitcase_carry:3:t40:45' },
+  { id: 'zwis', n: 'Zwis', by: 'Nasz układ', m: 'Drążek i ławka', min: 35, lvl: 'mid', c: ['#FFC93C', '#1F2A44', '#D7263D'], lead: 'Najtrudniejsza dla większości część: podwijanie miednicy od dołu. Zaczynasz w zwisie, kończysz na ławce.', r: ['Ruch kończy się podwinięciem miednicy, a nie samym uniesieniem kolan.', 'Opuszczaj nogi 3 sekundy, bez bujania.'], it: 'hanging_knee:5:8–12:75 rev_crunch_decline:4:10–12:60 leg_lower_bench:3:8–12:60 side_hipdip:3:12–15:30 plank:3:t45:45' },
+  { id: 'skosy', n: 'Skosy', by: 'Nasz układ', m: 'Rotacja i antyrotacja', min: 40, lvl: 'mid', c: ['#0B6E6E', '#F6F1E7', '#FF9B42'], lead: 'Boki brzucha mają dwa zadania: obracać tułów i nie pozwolić mu się obrócić. Tu ćwiczysz oba.', r: ['Obracaj klatkę razem z biodrami, nie same lędźwie.', 'W wypychaniu Pallofa nic się nie rusza poza rękami.'], it: 'pallof_press:4:10–12:45 cable_chop:4:10–12:45 cable_lift:3:10–12:45 side_plank_reach:3:10–12:30 suitcase_carry:4:t40:45' },
+  { id: 'podloga', n: 'Podłoga', by: 'Nasz układ', m: 'Bez sprzętu', min: 35, lvl: 'mid', home: 1, c: ['#F4EBDD', '#3B1F5B', '#F0503C'], lead: 'Sześć ćwiczeń na macie, krótkie przerwy. Wystarczy kawałek podłogi i ręcznik.', r: ['Lędźwie cały czas blisko podłogi. Gdy się odrywają, skróć ruch.', 'Lepiej 8 wolnych powtórzeń niż 20 szarpanych.'], it: 'tuck_hollow:3:t30:30 toe_touch_crunch:3:12–15:45 rev_crunch_floor:4:12–15:45 bicycle_crunch:3:15–20:45 side_hipdip:3:12–15:30 plank_pike:3:8–12:60' },
+  { id: 'dwanascie', n: 'Cztery minuty', by: 'Izumi Tabata', m: 'Rytm 20/10', who: 'Japoński naukowiec, autor badania interwałowego z 1996 roku', min: 15, lvl: 'mid', home: 1, c: ['#111111', '#F7F7F2', '#00C2A8'], src: 'https://pmc.ncbi.nlm.nih.gov/articles/pmid/31004287', lead: 'Osiem rund: 20 sekund pracy i 10 przerwy. Trzy takie bloki, każdy po cztery minuty.', r: ['Uczciwie: oryginalny protokół robiono na rowerze, na skraju możliwości. Tu pożyczamy sam rytm.', 'Gdy technika siada, przerwij rundę i wróć w następnej.'], it: 'plank:8:t20:10 tuck_hollow:8:t20:10 boat_hold:8:t20:10' },
+  { id: 'rdzen', n: 'Wielka trójka', by: 'Stuart McGill', m: 'Sztywny tułów', who: 'Profesor biomechaniki kręgosłupa z Uniwersytetu Waterloo', min: 15, lvl: 'start', home: 1, c: ['#9CC5F2', '#0E2240', '#FFFFFF'], src: 'https://www.health.harvard.edu/staying-healthy/three-moves-for-better-spine-health', lead: 'Trzy ćwiczenia, które uczą tułów trzymać pozycję. Dobre także przed ciężkimi przysiadami i martwym ciągiem.', r: ['Każde powtórzenie trzymaj do 10 sekund i oddychaj.', 'Serie mogą maleć: najpierw 5 powtórzeń, potem 3, na końcu 1.'], it: 'curl_up_mcgill:3:5:30 side_plank:3:t30:30 bird_dog:3:5:30' },
+  { id: 'mata', n: 'Kontrola', by: 'Joseph Pilates', m: 'Klasyczna mata', who: 'Twórca metody, książka „Return to Life”, 1945', min: 20, lvl: 'mid', home: 1, c: ['#E7A9A0', '#47151C', '#FFF6EC'], src: 'https://www.pilatesanytime.com/blog/mat/the-34-pilates-mat-exercises-', lead: 'Płynne, wolne ćwiczenia na macie, jedno po drugim. Wygląda niewinnie, a pali jak mało co.', r: ['Ruch prowadzi oddech: wydech na wysiłku.', 'Mało powtórzeń, za to każde tak samo dokładne.'], it: 'pilates_hundred:2:t50:30 roll_up:3:5–8:30 single_leg_reach:3:8–10:20 bicycle_crunch:3:8–10:20 curl_down_negative:3:5–8:30' }
+];
+Object.assign(ART, {
+  stal: (a, b, c) => [0, 1, 2].map((i) => `<path fill="${b}" d="M50 ${44 + i * 54}h64v44H50zM126 ${44 + i * 54}h64v44h-64z"/>`).join('') + `<path fill="${c}" d="M126 152h64v44h-64z"/>`,
+  zwis: (a, b, c) => `<path fill="${b}" d="M0 36h240v9H0z"/><path fill="none" stroke="${b}" stroke-width="16" d="M120 45v92"/><path fill="none" stroke="${c}" stroke-width="16" d="M120 130L190 92"/><path fill="none" stroke="${b}" stroke-opacity=".3" stroke-width="3" stroke-dasharray="3 8" d="M120 216A80 80 0 0 0 192 96"/>`,
+  skosy: (a, b, c) => [...Array(7)].map((_, i) => `<path fill="${i === 3 ? c : b}" d="M${-20 + i * 36} 210L${44 + i * 36} 40h18L${-2 + i * 36} 210z"/>`).join(''),
+  podloga: (a, b, c) => `<path fill="${b}" d="M0 176h240v6H0z"/><path fill="none" stroke="${c}" stroke-width="18" d="M30 166Q120 20 210 166"/><path fill="none" stroke="${b}" stroke-width="5" d="M66 166Q120 78 174 166"/>`,
+  dwanascie: (a, b, c) => [...Array(8)].map((_, i) => `<path fill="${i % 8 === 7 ? c : b}" transform="rotate(${i * 45} 120 120)" d="M114 24h12v50h-12z"/>`).join('') + `<circle cx="120" cy="120" r="15" fill="${c}"/>`,
+  rdzen: (a, b, c) => `<circle cx="120" cy="88" r="54" fill="${b}"/><circle cx="82" cy="152" r="54" fill="${c}"/><circle cx="158" cy="152" r="54" fill="none" stroke="${b}" stroke-width="6"/>`,
+  mata: (a, b, c) => [0, 1, 2, 3, 4].map((i) => `<circle cx="120" cy="120" r="${88 - i * 18}" fill="none" stroke="${i === 4 ? c : b}" stroke-width="7" stroke-dasharray="${(88 - i * 18) * 4.7} 999" transform="rotate(${i * 38} 120 120)"/>`).join('')
+});
+function absItems(A) { // zamienia to, czego ta osoba nie powinna albo nie ma na czym zrobić
+  const a = S.plan ? S.plan.ans : normAns({ kit: S.prof.kit || [], lvl: 'pro', place: 'both' }), kit = A.home ? new Set(a.kit || []) : GYMKIT, q = ('cat_cow:1:10–12:15 dead_bug:1:10–12:20 ' + A.it).split(' ').map((x) => x.split(':')), used = new Set(), chg = []; a.lvl = a.lvl || 'mid'; const a2 = Object.assign({}, a, { lvl: a.lvl === 'start' && !a.gentle && !a.youth ? 'mid' : a.lvl });
+  const it = q.map(([id, n, rx, rest]) => { const ok = (x) => exSafe(x, a2) && kitOk(P.ex[x], kit) && !used.has(x); let x = id; if (!ok(id)) { const p = P.ex[id].m.pat, mine = new Set(q.map((y) => y[0])), c = [...rolePool(p === 'crot' ? 'crot' : p === 'cext' ? 'cext' : 'cflex', a2, kit, !!A.home), ...rolePool('cext', a2, kit, !!A.home, 1)].map((y) => y[1]).find((y) => ok(y) && !mine.has(y)); if (!c) return null; x = c; chg.push(id); } used.add(x); const e = P.ex[x], r = parseRx(rx); return [x, a.gentle ? Math.min(3, +n) : +n, e.t === 'time' ? (r.time ? rx : 't30') : r.time ? '10–12' : rx, +rest, 0]; }).filter(Boolean); return { it, chg };
+}
+function absSheet(id) {
+  const A = ABSP.find((x) => x.id === id), { it, chg } = absItems(A), a = S.plan ? S.plan.ans : {}, blk = S.prof.hold ? 'Najpierw potrzebna jest zgoda lekarza. Zaznaczysz ją w zakładce Dziś.' : a.gentle && id === 'dwanascie' ? 'Przy Twoich odpowiedziach o zdrowiu ten rytm jest za ostry. Wybierz „Wielką trójkę” albo „Kontrolę”.' : '', own = A.by === 'Nasz układ';
+  let h = `<div class="lib-h" style="${libVars(A)}"><div>${artSvg(A)}</div><p class="pm">${esc(A.m)}</p><h2>${esc(A.n)}</h2><p class="pb">${own ? esc(A.by) : 'Według metody: ' + esc(A.by)}</p></div><p class="lib-l">${esc(A.lead)}</p>${A.who ? `<p class="foot" style="margin-top:6px">${esc(A.by)}: ${esc(A.who)}.</p>` : ''}`;
+  h += `<dl class="lib-n"><div><dt>Czas</dt><dd>~${A.min}<small> min</small></dd></div><div><dt>Serie</dt><dd>${it.slice(2).reduce((s, x) => s + x[1], 0)}</dd></div><div><dt>Miejsce</dt><dd class="t">${A.home ? 'Dom lub siłownia' : 'Siłownia'}</dd></div></dl>`;
+  if (blk) h += `<div class="note err">${icon('warn')}<div><b>Nie teraz</b>${blk}</div></div>`; if (chg.length) h += `<div class="note why">${icon('info')}<div><b>Dopasowany do Ciebie</b>Zamieniam: ${chg.map((x) => esc(P.ex[x].n)).join(', ')}.</div></div>`;
+  h += `<h3 class="sec">Ćwiczenia</h3><div class="list">${it.map(([x, n, rx, rest], i) => `<div class="exr" data-act="ex" data-id="${x}" role="button" tabindex="0">${thumbHtml(x)}<span class="dt"><b>${esc(P.ex[x].n)}</b><small>${i < 2 ? 'Rozgrzewka · ' : ''}${n} × ${esc(rxLabel(rx, P.ex[x]))} · przerwa ${rest} s</small></span></div>`).join('')}</div><h3 class="sec">Jak to robić</h3><ol class="lib-r">${A.r.map((x) => `<li>${esc(x)}</li>`).join('')}<li>Dwa, trzy razy w tygodniu wystarczy. Brzuch też potrzebuje doby lub dwóch odpoczynku.</li></ol>`;
+  if (A.src) h += `<div class="list" style="margin-top:16px"><a class="row press" href="${A.src}" target="_blank" rel="noopener"><span class="dt"><b>Poznaj metodę u źródła</b><small>${esc(new URL(A.src).hostname.replace('www.', ''))}</small></span>${icon('ext', 'chev')}</a></div>`;
+  h += `<p class="foot">${own ? '' : `Nasza wersja, nie oryginalny program. ${esc(A.by)} nie ma związku z tą aplikacją. `}Ćwiczenia wzmacniają brzuch, ale to, czy go widać, zależy głównie od jedzenia i tkanki tłuszczowej.</p>`;
+  const sh = openSheet(h, { full: true, title: '', foot: `<button type="button" class="btn pri" data-act="absgo" data-id="${id}"${blk ? ' disabled' : ''}>${icon('play')}Zrób dziś</button><button type="button" class="btn ghost" data-act="absday" data-id="${id}"${blk ? ' disabled' : ''}>Dodaj na inny dzień</button>` }); sh.classList.add('libs'); hydrateThumbs(sh);
+}
+function absUse(id, act) { const A = ABSP.find((x) => x.id === id), k = 'abs_' + id; S.ow = S.ow || {}; S.ow[k] = { n: 'Brzuch: ' + A.n, wu: 0, x: 1, u: Date.now(), it: absItems(A).it }; applyPlan(); save(); ownAct(act === 'absgo' ? 'owgo' : 'owday', { k }); } // x: trening działa, ale nie zaśmieca listy „Moje treningi”
+const absPoster = (A) => `<button type="button" class="poster press" data-act="abs" data-id="${A.id}" style="${libVars(A)}"><span class="pm">${esc(A.m)}</span>${artSvg(A)}<span class="pt">${esc(A.n)}</span><span class="pb">${esc(A.by)}</span><span class="pd">${A.min} min · ${A.home ? 'dom' : 'siłownia'}</span></button>`;
+// ---------- ekrany ----------
+let LF = 'all', LS = null;
+function libScore(L) { const a = S.plan ? S.plan.ans : {}, n = S.planBase ? Object.values(S.planBase.tpl).filter((x) => /^[A-F]$/.test(x)).length : Object.values(S.tpl).filter(isTrain).length, lv = (S.prof.lvl || a.lvl0 || a.lvl || 'mid'), g = S.prof.goal || a.goal || 'masa'; return -Math.abs(L.d.length - n) - Math.max(0, LVO[L.lvl] - LVO[lv]) * 2.5 + (L.g === g || g === 'redukcja' && L.g === 'masa' ? 1.5 : 0) - (L.home && a.place !== 'home' ? 2.5 : 0) + (!L.home && a.place === 'home' ? -5 : 0) - (libBlock(L) ? 9 : 0); }
+const LFS = [['all', 'Wszystkie'], ['sila', 'Siła'], ['masa', 'Masa'], ['d3', '3 dni'], ['d4', '4 dni'], ['d5', '5–6 dni'], ['start', 'Na początek'], ['short', 'Do 55 min'], ['home', 'W domu']];
+const libFit = (L) => LF === 'all' || L.g === LF || LF === 'd3' && L.d.length === 3 || LF === 'd4' && L.d.length === 4 || LF === 'd5' && L.d.length > 4 || LF === 'start' && L.lvl === 'start' || LF === 'short' && L.min <= 55 || LF === 'home' && L.home;
+const libVars = (L) => `--pa:${L.c[0]};--pb:${L.c[1]};--pc:${L.c[2]};--ps:${L.c[3] || L.c[1]}`;
+const poster = (L, big) => `<button type="button" class="poster press${big ? ' big' : ''}" data-act="lib" data-id="${L.id}" style="${libVars(L)}"><span class="pm">${esc(L.m)}</span>${artSvg(L)}<span class="pt">${esc(L.n)}</span><span class="pb">${esc(L.by)}</span><span class="pd">${L.d.length} dni · ${LGO[L.g]} · ${L.min} min</span>${S.plan && S.plan.lib === L.id ? `<i class="pon">${icon('check')}</i>` : ''}</button>`;
+function libHtml() {
+  const cur = S.plan && S.plan.lib && libOf(S.plan.lib), A = LIBP.filter(libFit), best = LIBP.slice().sort((x, y) => libScore(y) - libScore(x))[0]; let h = '';
+  if (S.planBase) h += `<div class="list" style="margin-top:16px"><button type="button" class="row press" data-act="libback"><span class="badge xs" style="--c:var(--ok)">${icon('swap')}</span><span class="dt"><b>Wróć do mojego planu</b><small>${S.planBase.plan ? 'Plan z wywiadu' : 'Stały plan A, B, C, D'}, zapisany bez zmian</small></span>${icon('chev', 'chev')}</button></div>`;
+  h += `<div class="lib-top"><h3>${cur ? 'Trenujesz teraz' : 'Najbliżej Twojego rytmu'}</h3>${poster(cur || best, 1)}</div>`;
+  h += `<div class="lib-top"><h3>Mocny brzuch</h3><div class="lib-s">${ABSP.map(absPoster).join('')}</div></div><div class="lib-top"><h3>Całe plany</h3></div>`;
+  h += `<div class="lib-f" role="group" aria-label="Filtr planów">${LFS.map(([k, n]) => `<button type="button" class="${LF === k ? 'on' : ''}" data-act="libf" data-k="${k}">${n}</button>`).join('')}</div>`;
+  return h + `<div class="posters">${A.map((L) => poster(L)).join('') || ''}</div><p class="foot">Treningi ułożyliśmy sami na podstawie publicznie opisanych metod. To nie są oryginalne programy tych osób i nikt z nich nie współpracuje z tą aplikacją.</p>`;
+}
+function libSheet(id) {
+  const L = libOf(id); if (!L) return; const p = makeLib(L), blk = libBlock(L), on = S.plan && S.plan.lib === id; LS = { id, days: p.ans.days.slice() };
+  const lim = LVO[L.lvl] > LVO[p.ans.lvl0], rows = (k) => p.ses[k].main.map((sl) => { const s = p.slots[sl], [x, n, rx] = s.o[0], e = P.ex[x]; return `<div class="exr" data-act="ex" data-id="${x}" role="button" tabindex="0">${thumbHtml(x)}<span class="dt"><b>${esc(e.n)}</b><small>${s.wave ? '3 × 5, potem 3, potem 5/3/1' : `${n} × ${esc(rxLabel(rx, e))}`}</small></span></div>`; }).join('');
+  let h = `<div class="lib-h" style="${libVars(L)}"><div>${artSvg(L)}</div><p class="pm">${esc(L.m)}</p><h2>${esc(L.n)}</h2><p class="pb">Według metody: ${esc(L.by)}</p></div><p class="lib-l">${esc(L.lead)}</p><p class="foot" style="margin-top:6px">${esc(L.by)}: ${esc(L.who)}.</p>`;
+  h += `<dl class="lib-n"><div><dt>Treningi</dt><dd>${L.d.length}<small> / tydz.</small></dd></div><div><dt>Czas</dt><dd>~${L.min}<small> min</small></dd></div><div><dt>Poziom</dt><dd class="t">${LLV[L.lvl]}</dd></div></dl>`;
+  if (blk) h += `<div class="note err">${icon('warn')}<div><b>Nie teraz</b>${blk}</div></div>`; else if (lim) h += `<div class="note why">${icon('info')}<div><b>Wyżej niż Twój poziom</b>Plan jest wymagający. Zacznij od mniejszych ciężarów i rób serie opcjonalne dopiero od trzeciego tygodnia.</div></div>`;
+  if (p.chg.length) h += `<div class="note why">${icon('info')}<div><b>Dopasowany do Ciebie</b>${p.chg.length} ${pl(p.chg.length, 'ćwiczenie jest zamienione', 'ćwiczenia są zamienione', 'ćwiczeń jest zamienionych')} ze względu na Twoje zdrowie, doświadczenie lub sprzęt.</div></div>`;
+  h += `<h3 class="sec">Jak to działa</h3><ol class="lib-r">${L.r.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>`;
+  h += `<h3 class="sec">Treningi</h3><div class="list">${Object.keys(p.ses).map((k, i) => `<details class="wses"${i ? '' : ' open'}><summary class="row"><span class="badge xs" style="--c:var(--${p.ses[k].tone})">${k}</span><span class="dt"><b>${esc(p.ses[k].title)}</b><small>${p.ses[k].main.length} ${pl(p.ses[k].main.length, 'ćwiczenie', 'ćwiczenia', 'ćwiczeń')} + rozgrzewka i rozciąganie</small></span>${icon('chevD', 'chev')}</summary>${rows(k)}</details>`).join('')}</div>`;
+  h += `<h3 class="sec">Twoje dni</h3><div class="chips g7" id="lib-d"></div><p class="foot" id="lib-df"></p><div class="list" style="margin-top:16px"><a class="row press" href="${L.src}" target="_blank" rel="noopener"><span class="dt"><b>Poznaj metodę u źródła</b><small>${esc(new URL(L.src).hostname.replace('www.', ''))}</small></span>${icon('ext', 'chev')}</a></div><p class="foot">Nasza wersja, nie oryginalny program. ${esc(L.by)} nie współpracuje z tą aplikacją. Plan jest edukacyjny i nie zastępuje porady lekarza ani trenera.</p>`;
+  const sh = openSheet(h, { full: true, title: '', foot: `<button type="button" class="btn pri" data-act="libuse"${blk ? ' disabled' : ''}>${on ? 'Zapisz dni' : 'Trenuj tym planem'}</button>` }); sh.classList.add('libs'); if (on) LS.days = [1, 2, 3, 4, 5, 6, 0].filter((d) => S.plan.ses[S.tpl[d]]); if (LS.days.length !== L.d.length) LS.days = L.d.slice(); libDays(); hydrateThumbs(sh);
+}
+function libDays() { const L = libOf(LS.id), n = L.d.length, b = $('#lib-d'); if (!b) return; b.innerHTML = [1, 2, 3, 4, 5, 6, 0].map((d) => `<button type="button" class="chip big${LS.days.includes(d) ? ' on' : ''}" data-act="libday" data-d="${d}" aria-pressed="${LS.days.includes(d)}">${DN[d]}</button>`).join(''); const k = LS.days.length; $('#lib-df').textContent = k === n ? 'Kolejność treningów ustawi się sama.' : k < n ? `Wybierz jeszcze ${n - k} ${pl(n - k, 'dzień', 'dni', 'dni')}.` : `O ${k - n} ${pl(k - n, 'dzień', 'dni', 'dni')} za dużo.`; const u = $('[data-act="libuse"]'); if (u) u.disabled = k !== n || !!libBlock(L); }
+async function libUse() {
+  const L = libOf(LS.id), days = LS.days.slice(); if (RUN) { toast('Najpierw zakończ trwający trening', 'warn'); return; } if (libBlock(L) || days.length !== L.d.length) return; const on = S.plan && S.plan.lib === L.id;
+  if (on) { const k = Object.keys(S.plan.ses), D = days.sort((x, y) => (x + 6) % 7 - (y + 6) % 7); for (let d = 0; d < 7; d++) S.tpl[d] = 'off'; D.forEach((d, i) => { S.tpl[d] = k[i]; }); S.plan.tpl = Object.assign({}, S.tpl); save(); closeAll(); refreshAll(); toast('Dni zapisane'); return; }
+  if (!(await confirmDlg(`Włączyć „${L.n}”?`, S.plan && S.plan.lib ? 'Zastąpi obecny gotowy plan. Historia i rekordy zostają, a do swojego planu nadal wrócisz jednym stuknięciem.' : 'Twój obecny plan zostanie zapisany bez zmian i wrócisz do niego jednym stuknięciem. Historia i rekordy zostają.', 'Włącz'))) return; useLib(L, days);
 }
 
 // ===== podgląd treningu i zamienniki =====
@@ -1472,6 +1659,7 @@ function previewBody(sid, ds) {
   h += `<p class="lead" style="margin-bottom:6px">${esc(ses.note)}</p>`;
   if (sid !== 'mob' && ph.w) h += `<div class="chips" style="margin:8px 0 4px"><span class="chip c" style="--c:var(--acc)">${icon('flame')}Tydzień ${ph.wc} · ${esc(ph.name)}</span>${ph.rir ? `<span class="chip">Zapas ${ph.rir} powt.</span>` : ''}</div>`;
   if (canPlace(sid) && ds) h += placeSeg(sid, ds);
+  if (sid !== 'mob' && isTrain(sid) && ds >= TODAY && !(S.logs[logKey(sid, ds)] && S.logs[logKey(sid, ds)].fin)) h += focusLine(sid, ds);
   if (sid !== 'mob') h += avoidLine(ds) + `<button type="button" class="btn sec2 sm2" data-act="avoid" data-ds="${ds}" style="margin:8px 0 4px">${icon('body')}Omiń zmęczone mięśnie</button>`;
   return h + blocksHtml(sid, ds) + `<p class="foot">Stuknij ćwiczenie, żeby zobaczyć technikę, mięśnie i film. Przycisk ${'⇄'} otwiera zamienniki.</p>`;
 }
@@ -1479,12 +1667,13 @@ function previewBody(sid, ds) {
 const markBtn = (sid, ds) => `<button type="button" class="btn sec2" data-act="markdone" data-sid="${sid}" data-ds="${ds}" style="margin-top:8px">${icon('check')}Zalicz cały trening</button>`;
 function markDone(sid, ds) {
   const L = getLog(sid, true, ds); L.fin = Date.now(); L.q = 1; if (L.st && ds !== TODAY) L.fin = lastActivity(L, L.st);
-  if (RUN && RUN.sid === sid && RUN.ds === ds) endRun();
+  focusLog(sid, ds); if (RUN && RUN.sid === sid && RUN.ds === ds) endRun();
   save(); haptic(); closeAll(); refreshAll(); toast(TT[sid] + ' zaliczony');
 }
 function unmark(sid, ds) {
   const k = logKey(sid, ds), L = S.logs[k]; if (!L) return;
-  if (setsDone(L)) { L.fin = 0; delete L.q; } else delLog(k);
+  if (S.fbal) for (const q in S.fbal) if (S.fbal[q].from === ds) delete S.fbal[q];
+  if (setsDone(L)) { L.fin = 0; delete L.q; delete L.fo; } else delLog(k);
   save(); haptic(); closeAll(); refreshAll(); toast('Cofnięto zaliczenie');
 }
 let prevSheet = null;
@@ -1587,6 +1776,116 @@ function bodySheet(ds, pre) {
 }
 // podgląd liczby ćwiczeń bez zapisywania
 function sessionItemsDry(sid, ds) { saveOff = true; try { return sessionItems(sid, ds).filter((it) => it.blk === 'main'); } finally { saveOff = false; } }
+
+// ===== „Dziś stawiam na…”: wybrana partia, intensywność i pamięć =====
+// S.focus[dzień] = { sid, v, g, m, lv, n:{slot:serie}, add:[[opcje,przerwa]], t, d, eq }: gotowy wynik, więc trening nie zmienia się w ciągu dnia.
+// Dziennik dostaje L.fo = { g, m, lv, t, n, hit, fb }: z niego liczę następną dawkę. S.fbal[sesja] = { from, u, n:{slot:±1} }: wyrównanie kolejnych treningów.
+const FG = [['brzuch', 'Brzuch', ['abs', 'obliq']], ['klatka', 'Klatka', ['chest']], ['plecy', 'Plecy', ['lats', 'traps']], ['barki', 'Barki', ['delt_s', 'delt_r', 'delt_f']], ['biceps', 'Biceps', ['biceps']], ['triceps', 'Triceps', ['triceps']], ['posladki', 'Pośladki', ['glutes', 'gmed']], ['uda', 'Uda', ['quads', 'hams']], ['lydki', 'Łydki', ['calves']]];
+const FLV = [['Lekko', 'Technika i krew w mięśniu. Ciężary ok. 10% niższe, zapas 3–4 powtórzeń.', '3–4'], ['Normalnie', 'Solidna dawka. Zapas 2 powtórzeń.', '2'], ['Mocno', 'Dużo serii, ostatnia prawie do końca sił. Zapas 0–1 powtórzenia.', '0–1']];
+const FDOSE = { brzuch: [6, 9, 12], klatka: [5, 8, 11], plecy: [6, 9, 12], barki: [5, 8, 11], biceps: [4, 7, 9], triceps: [4, 7, 9], posladki: [5, 8, 11], uda: [6, 9, 12], lydki: [4, 7, 10] };
+const fgOf = (k) => FG.find((x) => x[0] === k), fMus = (g) => [...new Set(g.flatMap((k) => fgOf(k)[2]))], fName = (g) => g.map((k) => fgOf(k)[1].toLowerCase()).join(' i ');
+const fDirect = (id, m) => EX(id).p.some((x) => m.includes(x));
+const focusOf = (sid, ds) => { const f = (S.focus || {})[ds || TODAY]; return f && f.sid === sid ? f : null; };
+// ---------- pamięć: ile ostatnio było, jak poszło i co z tego wynika ----------
+function focusMem(k) {
+  const L = Object.values(S.logs).filter((x) => x.fo && x.fo.g && x.fo.g.includes(k) && isDone(x) && Math.round((parseD(TODAY) - parseD(x.d)) / 864e5) <= 60).sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0)); let adj = 0;
+  for (const x of L) { const f = x.fo, r = f.t ? f.n / f.t : 1; let q = f.fb === -1 ? 1 : f.fb === 1 ? -1 : f.fb === 0 ? 0 : null; if (r < 0.7) q = -1; else if (q == null) q = !x.q && r >= 0.95 && f.hit >= 0.6 ? 1 : 0; else if (!q && r >= 0.95 && f.hit >= 0.8) q = 1; adj = clamp(adj + q, -2, 4); }
+  return { n: L.length, last: L[L.length - 1] || null, adj };
+}
+function focusTarget(g, lv, R) { // liczba serii na partię, po uwzględnieniu pamięci, poziomu i zmęczenia
+  const a = S.plan ? S.plan.ans : {}, lf = (a.gentle || a.youth ? 0.75 : 1) * ({ start: 0.8, mid: 1, pro: 1.15 }[S.prof.lvl || a.lvl || 'mid'] || 1), split = g.length > 1 ? 0.7 : 1;
+  return g.map((k) => { const M = focusMem(k), pc = Math.min(...fgOf(k)[2].slice(0, 2).map((m) => (R[m] ? R[m].pc : 100))), rf = pc < 45 ? 0.55 : pc < 65 ? 0.8 : 1; return { k, pc, mem: M, t: Math.max(3, Math.round((FDOSE[k][lv] * lf + M.adj) * split * rf)) }; });
+}
+// ---------- układanie ----------
+const fSets = (items, m) => items.reduce((a, it) => a + (it.blk === 'main' && fDirect(it.id, m) ? it.o[1] : 0), 0);
+function focusBuild(sid, ds, g, lv, base) {
+  const m = fMus(g), R = recovery(), T = focusTarget(g, lv, R), gym = isGymSes(sid, ds), A = avoidOf(ds), L = S.logs[logKey(sid, ds)], lock = (id) => !!(L && L.ex && L.ex[id] && L.ex[id].some((x) => x && x.k)), main = base.filter((x) => x.blk === 'main'), solo = !main.length;
+  const f = { sid, v: gym ? 'g' : 'h', g, m, lv, n: {}, add: [], t: 0, d: {} }, t0 = itemsMin(base), pool = poolFor(sid, ds), used = new Set(base.map((x) => x.id)), next = sesOn(ymd(addD(parseD(ds), 1))), tom = new Set(isTrain(next) ? mainIds(next).flatMap((sl) => EX(P.slots[sl].o[0][0]).p) : []);
+  const hist = {}; Object.values(S.logs).forEach((x) => { const age = Math.round((parseD(ds) - parseD(x.d)) / 864e5); if (age > 0 && age <= 42) for (const id in x.ex || {}) if (x.ex[id].some((y) => y && y.k && !y.u)) { hist[id] = hist[id] || [0, 99]; hist[id][0]++; hist[id][1] = Math.min(hist[id][1], age); } });
+  const owner = (id) => { for (const x of EX(id).p) { const k = g.find((y) => fgOf(y)[2].includes(x)); if (k) return k; } return ''; }; // przy dwóch partiach ćwiczenie liczy się tylko do jednej
+  for (const q of T) { const M = fgOf(q.k)[2], t = Math.round(q.t * (solo ? 1.35 : 1)); const have = main.reduce((s, it) => s + (owner(it.id) === q.k ? it.o[1] : 0), 0); f.t += Math.max(t, 0); let need = t - have;
+    if (need < 0 && lv === 0) { for (const it of main.slice().reverse()) { if (need >= 0) break; if (owner(it.id) !== q.k || lock(it.id)) continue; const c = Math.min(-need, it.o[1] - 2); if (c > 0) { f.n[it.slot] = it.o[1] - c; need += c; } } continue; }
+    for (const it of main) if (need > 0 && owner(it.id) === q.k && !it.ss && !it.ramp && it.o[1] < 4) { f.n[it.slot] = it.o[1] + 1; need--; } // najpierw dokładam do tego, co już jest w planie
+    const pats = new Set(main.filter((x) => fDirect(x.id, M)).map((x) => (EX(x.id).m || {}).pat)), cov = {}; let guard = 0;
+    while (need > 1 && guard++ < 5) { let best = null; const rank = [];
+      for (const id in pool) { const e = EX(id); if (used.has(id) || !e.m || e.t === 'cardio' || owner(id) !== q.k || e.own === 2 || A && hits(id, A.m)) continue; if (e.m.lv === 3 && lv < 2) continue; const h = hist[id]; let s = 4 - (rankOf(id) || 0) * 2 + (e.t === 'kg' ? 1 + lv * 0.5 : 0) + (e.p[0] === M[0] ? 1.4 : 0) - (pats.has(e.m.pat) ? 2.6 : 0) + (lv === 2 && e.m.lv === 2 ? 1 : 0) - (lv === 0 && e.m.lv > 1 ? 2 : 0) + (gym && typeof topOf === 'function' ? topOf(id) * 0.6 : 0);
+        if (e.p.length) s -= Math.min(2, cov[e.p[0]] || 0) * 1.3; if (h) s += h[1] <= 1 ? -2 : h[0] <= 4 ? 2.4 : -1.2; /* do czterech razy wracam do tego samego, żeby było widać postęp, potem zmiana */ if (e.p.concat(e.s).some((x) => tom.has(x) && !M.includes(x))) s -= 0.5; if (/^x_/.test(id)) s -= 2.5; if (e.p.some((x) => !M.includes(x))) s -= 1; if (/Hantl|Sztang/.test(e.eq) && e.m.pat === 'hinge') s -= 1.5; s += seedRnd(7, id + ds) * 0.5; rank.push([s, id]); }
+      rank.sort((x, y) => y[0] - x[0]); if (!rank.length) break; best = rank[0][1]; const e = EX(best), n = need === 5 ? 3 : Math.min(4, need), alt = rank.slice(1).filter((x) => EX(x[1]).m.pat === e.m.pat).concat(rank.slice(1)).map((x) => x[1]), ids = [...new Set([best].concat(alt))].slice(0, 7);
+      f.add.push([ids.map((id) => { const o = pool[id].o, r = parseRx(o[2]); return [id, n, EX(id).t === 'time' ? 't' + [20, 30, 45][lv] : r.time ? '10–12' : lv === 0 && !isCompound(EX(id)) ? '12–15' : o[2]]; }), lv === 2 ? 75 : 60]); used.add(best); pats.add(e.m.pat); cov[e.p[0]] = (cov[e.p[0]] || 0) + 1; need -= n; } }
+  if (!solo) { // reszta ustępuje miejsca: najpierw izolacje, potem pojedyncze serie, główne boje zostają
+    const lim = t0 + (lv === 2 ? 6 : 3); let k = 0; const rest = () => main.filter((x) => !fDirect(x.id, m) && !lock(x.id) && f.n[x.slot] !== 0);
+    while (itemsMin(focusApply(f, base)) > lim && k++ < 40) { const q = rest(), iso = q.filter((x) => !x.ramp && !isCompound(EX(x.id))), cur = (x) => (f.n[x.slot] == null ? x.o[1] : f.n[x.slot]); let c = iso.filter((x) => cur(x) > 2).pop(); if (c) { f.n[c.slot] = cur(c) - 1; continue; } c = iso.pop(); if (c && q.length > 2) { f.n[c.slot] = 0; continue; } c = q.filter((x) => cur(x) > 2).pop(); if (c) { f.n[c.slot] = cur(c) - 1; continue; } c = q.filter((x) => !x.ramp).pop(); if (c && q.length > 2) { f.n[c.slot] = 0; continue; } break; }
+    const out = focusApply(f, base); for (const x of MM) { const a = main.reduce((s, it) => s + (EX(it.id).p.includes(x) ? it.o[1] : 0), 0), b = out.reduce((s, it) => s + (it.blk === 'main' && EX(it.id).p.includes(x) ? it.o[1] : 0), 0); if (a !== b) f.d[x] = b - a; } }
+  f.pc = T.map((x) => x.pc); f.mem = T.map((x) => x.mem); return f;
+}
+function focusApply(f, items) {
+  const out = []; items.forEach((it) => { const n = f.n[it.slot]; if (n === 0) return; out.push(n ? Object.assign({}, it, { o: [it.o[0], n, it.o[2]] }) : Object.assign({}, it)); });
+  const add = f.add.map(([o, rest], i) => { const slot = `fo_${f.sid}_${f.ds || 'x'}_${i}`; P.slots[slot] = { o, rest, lib: 1 }; const a = S.swap[swKey(f.sid, slot)], id = a && P.ex[a] ? a : o[0][0]; return { blk: 'main', slot, ss: 0, id, o: o.find((x) => x[0] === id) || [id, o[0][1], doseFor(id, slot)[2]], rest, ramp: false, fo: 1 }; });
+  out.forEach((it) => { if (it.blk === 'main' && fDirect(it.id, f.m)) it.fo = 1; });
+  const core = f.m.every((x) => ['abs', 'obliq', 'biceps', 'triceps'].includes(x)); let p = -1; // brzuch i ręce po ciężkich bojach, żeby tułów i chwyt były świeże; reszta od razu po rozgrzewce
+  if (core) { p = out.reduce((a, it, i) => (it.blk === 'main' && it.ramp ? i + 1 : a), -1); } if (p < 0) p = out.findIndex((it) => it.blk === 'main'); if (p < 0) p = out.findIndex((it) => it.blk === 'post'); if (p < 0) p = out.length; out.splice(p, 0, ...add);
+  const ss = {}; out.forEach((it) => { if (it.ss) (ss[it.ss] = ss[it.ss] || []).push(it); }); for (const k in ss) { const L = ss[k]; if (L.length < 2) { L[0].ss = 0; L[0].rest = L[0].rest || 60; } else L.forEach((x, i) => { x.ssi = i; x.ssn = L.length; }); } return out;
+}
+// wywoływane na końcu sessionItems
+function applyFocus(sid, ds, items) {
+  const f = focusOf(sid, ds);
+  if (f) { const v = isGymSes(sid, ds) ? 'g' : 'h'; if (f.v !== v) { const n = Object.assign(focusBuild(sid, ds, f.g, f.lv, items), { ds, eq: f.eq }); delete n.mem; S.focus[ds] = n; save(); return focusApply(n, items); } return focusApply(f, items); }
+  const b = (S.fbal || {})[sid]; if (!b || ds <= b.from || ds > b.u || S.logs[logKey(sid, ds)] && S.logs[logKey(sid, ds)].fo) return items;
+  if (Object.values(S.logs).some((L) => L.s === sid && L.d > b.from && L.d < ds && isDone(L))) return items; // wyrównanie działa tylko raz
+  return items.map((it) => (b.n[it.slot] && it.blk === 'main' && it.o[1] + b.n[it.slot] > 1 ? Object.assign({}, it, { o: [it.o[0], it.o[1] + b.n[it.slot], it.o[2]], bal: b.n[it.slot] }) : it));
+}
+const focusBase = (sid, ds) => { const k = S.focus && S.focus[ds]; if (k) delete S.focus[ds]; saveOff = true; try { return sid === 'ext' && !ownDef(ds) ? [] : sessionItems(sid, ds); } finally { saveOff = false; if (k) S.focus[ds] = k; } };
+// ---------- zapis po treningu ----------
+function focusLog(sid, ds) { // po zakończeniu: co wyszło i jak wyrównać resztę tygodnia
+  const L = S.logs[logKey(sid, ds)], f = (S.focus || {})[ds]; if (!L || !f || f.sid !== sid && !(sid === 'ext' && f.own)) return; const m = f.m; let n = 0, hit = 0, all = 0;
+  const items = f.own ? sessionItems('ext', ds) : sessionItems(sid, ds);
+  if (setsDone(L)) for (const id in L.ex) { if (!EX(id) || !fDirect(id, m)) continue; const it = items.find((x) => x.id === id), r = it ? parseRx(it.o[2]) : null; L.ex[id].forEach((x) => { if (!x || !x.k || x.u) return; n++; all++; if (!r || num(x.r) >= (r.time ? r.sec : r.hi)) hit++; }); } else n = f.t;
+  const old = L.fo || {}; L.fo = { g: f.g, m, lv: f.lv, t: f.t, n, hit: all ? +(hit / all).toFixed(2) : 0 }; if (old.fb != null) L.fo.fb = old.fb; focusBalance(f, sid, ds);
+}
+function focusBalance(f, sid0, ds) {
+  if (!f.eq || !S.plan || S.plan.lib) return; const D = Object.assign({}, f.d), u = ymd(addD(parseD(ds), 7)); if (f.own) f.m.forEach((x) => { D[x] = Math.round(f.t / f.m.length); }); S.fbal = S.fbal || {}; for (const k in S.fbal) if (S.fbal[k].u < ds || S.fbal[k].from === ds) delete S.fbal[k]; const seen = new Set();
+  for (let i = 1; i <= 7; i++) { const d = ymd(addD(parseD(ds), i)), s = sesOn(d); if (!isTrain(s) || seen.has(s) || S.fbal[s]) continue; seen.add(s); const n = {}; let plus = 0;
+    for (const it of sessionItems(s, d)) { if (it.blk !== 'main' || it.ramp || it.ss) continue; const p = EX(it.id).p; if (i <= 2 && p.some((x) => f.m.includes(x) && D[x] > 2) && it.o[1] > 2) { n[it.slot] = -1; p.forEach((x) => { if (D[x]) D[x]--; }); } else if (plus < 3 && it.o[1] < 5 && p.some((x) => D[x] < 0 && !f.m.includes(x))) { n[it.slot] = 1; plus++; p.forEach((x) => { if (D[x] < 0) D[x]++; }); } }
+    if (Object.keys(n).length) S.fbal[s] = { from: ds, u, n }; }
+}
+const balOf = (sid, ds) => sessionItems(sid, ds).filter((x) => x.bal);
+// ---------- ekran ----------
+function focusLine(sid, ds) {
+  if (sid === 'ext' && ownDef(ds) && !((S.focus || {})[ds] || {}).own) return '';
+  const f = focusOf(sid, ds) || (sid === 'ext' && (S.focus || {})[ds] && S.focus[ds].own ? S.focus[ds] : null), b = f ? [] : balOf(sid, ds);
+  let h = `<button type="button" class="focb press${f ? ' on' : ''}" data-act="focus" data-sid="${sid}" data-ds="${ds}">${icon('target')}<span>${f ? `<b>Dziś: ${esc(fName(f.g))}, ${FLV[f.lv][0].toLowerCase()}</b><small>${f.t} ${pl(f.t, 'seria', 'serie', 'serii')}. Stuknij, żeby zmienić</small>` : `<b>Postaw na jedną partię</b><small>Wybierz mięśnie i intensywność</small>`}</span>${icon('chev', 'chev')}</button>`;
+  if (b.length) h += `<p class="focn">Po ostatniej zmianie partii wyrównuję serie: ${b.slice(0, 3).map((x) => esc(EX(x.id).n) + ' ' + (x.bal > 0 ? '+1' : '−1')).join(', ')}.</p>`; return h;
+}
+function focusSheet(sid, ds) {
+  const rest = !isTrain(sid); if (rest) sid = 'ext'; const ex = focusOf(sid, ds) || (rest && (S.focus || {})[ds]) || null, base = rest ? [] : focusBase(sid, ds), R = recovery(), L = S.logs[logKey(sid, ds)]; if (L && L.fin) { toast('Ten trening jest już zapisany', 'warn'); return; }
+  let g = ex ? ex.g.slice() : [], lv = ex ? ex.lv : 1, eq = ex && ex.eq != null ? ex.eq : S.plan && !S.plan.lib ? 1 : 0, F = null; const canEq = !!S.plan && !S.plan.lib, strong = !(S.plan && (S.plan.ans.gentle || S.plan.ans.youth && S.plan.ans.lvl === 'start'));
+  const sh = openSheet('<div id="foc"></div>', { full: true, title: rest ? 'Trening wybranej partii' : 'Na co dziś stawiasz?', foot: `<button type="button" class="btn pri" id="foc-ok" disabled>Wybierz partię</button>${ex ? '<button type="button" class="btn ghost" id="foc-x">Wróć do zwykłego treningu</button>' : ''}` });
+  const draw = () => {
+    F = g.length ? focusBuild(sid, ds, g, lv, base) : null; const y = $('.sb', sh).scrollTop;
+    let h = `<div class="fgr">${FG.map(([k, n, m]) => { const pc = Math.min(...m.slice(0, 2).map((x) => (R[x] ? R[x].pc : 100))); return `<button type="button" class="fgb${g.includes(k) ? ' on' : ''}" data-g="${k}" aria-pressed="${g.includes(k)}"><b>${n}</b><small style="--q:${recCol(pc)}"><i style="width:${pc}%"></i></small><em>${pc >= 80 ? 'gotowe' : pc >= 55 ? 'prawie gotowe' : 'zmęczone'}</em></button>`; }).join('')}</div><p class="foot">Możesz wybrać dwie partie. Pasek pokazuje, na ile mięsień odpoczął.</p>`;
+    h += `<h3 class="sec">Intensywność</h3><div class="seg" role="tablist">${FLV.map((x, i) => `<button type="button" class="${lv === i ? 'on' : ''}" data-lv="${i}"${i === 2 && !strong ? ' disabled' : ''}>${x[0]}</button>`).join('')}</div><p class="foot">${FLV[lv][1]}</p>`;
+    if (F) { const out = focusApply(Object.assign({}, F, { ds: 'x' }), base), now = fSets(out, F.m), was = fSets(base, F.m), t1 = Math.round(itemsMin(out) / 5) * 5, t0 = Math.round(itemsMin(base) / 5) * 5, cut = base.filter((x) => F.n[x.slot] === 0), low = base.filter((x) => F.n[x.slot] && F.n[x.slot] < x.o[1]);
+      g.forEach((k, i) => { const M = F.mem[i], x = M.last && M.last.fo; if (x) h += `<div class="note why">${icon('chart')}<div><b>Pamiętam: ${fgOf(k)[1].toLowerCase()}, ${dshort(M.last.d)}</b>${FLV[x.lv][0]}, zrobione ${x.n} z ${x.t} serii${x.fb != null ? ', ocena: ' + ['za lekko', 'w sam raz', 'za mocno'][x.fb + 1] : ''}. ${M.adj > 0 ? `Dziś daję o ${M.adj} ${pl(M.adj, 'serię', 'serie', 'serii')} więcej niż na początku.` : M.adj < 0 ? 'Dziś daję mniej serii.' : 'Dziś dawka zostaje podobna.'}</div></div>`; if (F.pc[i] < 65) h += `<div class="note err">${icon('warn')}<div><b>${fgOf(k)[1]}: mięśnie jeszcze odpoczywają</b>Zmniejszam liczbę serii. Lepszy efekt da ten trening za dzień lub dwa.</div></div>`; });
+      h += `<h3 class="sec">Tak to ułożę</h3><dl class="lib-n"><div><dt>${esc(fName(g)[0].toUpperCase() + fName(g).slice(1))}</dt><dd>${was && was !== now ? `<small>${was} → </small>` : ''}${now}<small> ${pl(now, 'seria', 'serie', 'serii')}</small></dd></div><div><dt>Czas</dt><dd>~${t1}<small> min${t0 && t0 !== t1 ? `, było ${t0}` : ''}</small></dd></div></dl>`;
+      h += `<div class="list">${out.filter((x) => x.blk === 'main').map((x) => `<div class="exr" data-act="ex" data-id="${x.id}" role="button" tabindex="0">${thumbHtml(x.id)}<span class="dt"><b>${esc(EX(x.id).n)}</b><small>${x.o[1]} × ${esc(rxLabel(x.o[2], EX(x.id)))}${/^fo_/.test(x.slot) ? ' · nowe' : ''}</small></span></div>`).join('')}</div>`;
+      if (cut.length || low.length) h += `<p class="foot">${cut.length ? 'Dziś wypada: ' + cut.map((x) => esc(EX(x.id).n)).join(', ') + '. ' : ''}${low.length ? 'Mniej serii: ' + low.map((x) => esc(EX(x.id).n)).join(', ') + '.' : ''}</p>`;
+      if (canEq) h += `<button type="button" class="focq press" data-eq aria-pressed="${!!eq}"><span><b>Wyrównaj kolejne treningi</b><small>Przez 7 dni oddam to, co dziś wypada, i odejmę od mocno zrobionej partii</small></span><i class="${eq ? 'on' : ''}"></i></button>`; else h += `<p class="foot">${S.plan ? 'Gotowy plan' : 'Stały plan'} zostaje bez zmian, zmieniam tylko ten jeden trening.</p>`;
+    }
+    $('#foc', sh).innerHTML = h; $('.sb', sh).scrollTop = y; hydrateThumbs(sh); const b = $('#foc-ok', sh); b.disabled = !F; b.textContent = F ? (rest ? 'Zacznij trening' : 'Ułóż trening') : 'Wybierz partię'; };
+  sh.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.g) { const k = b.dataset.g, i = g.indexOf(k); if (i >= 0) g.splice(i, 1); else { g.push(k); if (g.length > 2) g.shift(); } haptic(); draw(); } else if (b.dataset.lv) { lv = +b.dataset.lv; haptic(); draw(); } else if ('eq' in b.dataset) { eq = eq ? 0 : 1; haptic(); draw(); }
+    else if (b.id === 'foc-x') { if (ex.own) { if (S.own) delete S.own[ds]; if (S.xd === ds) delete S.xd; } delete S.focus[ds]; save(); if (RUN && RUN.ds === ds) runRebuild(); closeAll(); refreshAll(); toast('Zwykły trening przywrócony'); }
+    else if (b.id === 'foc-ok' && F) focusUse(F, sid, ds, eq, rest); });
+  draw();
+}
+function focusUse(F, sid, ds, eq, rest) {
+  delete F.mem; F.ds = ds; F.eq = eq ? 1 : 0;
+  if (rest) { const m = owBlock(ds); if (m) { toast(m, 'warn'); return; } if (S.prof.hold) { toast('Najpierw potwierdź zgodę lekarza', 'warn'); return; } const k = 'fo' + ds; S.ow = S.ow || {}; S.ow[k] = { n: fName(F.g)[0].toUpperCase() + fName(F.g).slice(1) + ', ' + FLV[F.lv][0].toLowerCase(), wu: 1, x: 1, u: Date.now(), it: F.add.map(([o, r]) => [o[0][0], o[0][1], o[0][2], r, 0]) }; F.own = 1; F.sid = '-'; }
+  S.focus = S.focus || {}; S.focus[ds] = F; for (const d in S.focus) if (d < ymd(addD(parseD(TODAY), -30))) delete S.focus[d]; for (const k in S.swap) { const q = /\|fo_.*_(\d{4}-\d\d-\d\d)_/.exec(k); if (q && q[1] < ymd(addD(parseD(TODAY), -30)) || /\|fo_/.test(k) && k.includes('_' + ds + '_') && !RUN) delete S.swap[k]; }
+  if (rest) { applyPlan(); save(); closeAll(); if (ds === TODAY) ownAct('owgo', { k: 'fo' + ds }); return; }
+  save(); if (RUN && RUN.ds === ds && RUN.sid === sid) runRebuild(); closeAll(); refreshAll(); toast('Trening ułożony: ' + fName(F.g));
+}
+function focusAsk(k) { const L = S.logs[k]; if (!L || !L.fo) return ''; const f = L.fo; return `<div class="focr"><b>${esc(fName(f.g)[0].toUpperCase() + fName(f.g).slice(1))}: jak poszło?</b><div class="seg">${[['Za lekko', -1], ['W sam raz', 0], ['Za mocno', 1]].map(([n, v]) => `<button type="button" class="${f.fb === v ? 'on' : ''}" data-act="focfb" data-k="${esc(k)}" data-v="${v}">${n}</button>`).join('')}</div><p class="foot">${f.fb == null ? 'Od tego zależy liczba serii następnym razem.' : ['Następnym razem dołożę serię.', 'Zapamiętane. Gdy wyjdą wszystkie powtórzenia, sam dołożę serię.', 'Następnym razem będzie o serię mniej.'][f.fb + 1]}</p></div>`; }
 
 // ===== szczegóły ćwiczenia, film =====
 const WHERE = {};
@@ -1776,6 +2075,9 @@ const runEl = () => $('#run');
 function saveRun() { try { if (RUN) localStorage.setItem(RKEY, JSON.stringify({ sid: RUN.sid, ds: RUN.ds, page: RUN.page, rest: RUN.rest, tm: RUN.tm, t0: RUN.t0 })); else localStorage.removeItem(RKEY); } catch (e) { } }
 const runLog = (create) => getLog(RUN.sid, create, RUN.ds);
 const runKey = () => logKey(RUN.sid, RUN.ds);
+const foLv = (it) => { const f = it.blk === 'main' && RUN && (S.focus || {})[RUN.ds]; return f && (f.own && RUN.sid === 'ext' || f.sid === RUN.sid && it.fo) ? f.lv : null; };
+const foRir = (it) => { const v = foLv(it); return v == null ? '' : FLV[v][2]; };
+const foSug = (it, sg) => { if (foLv(it) === 0 && sg.last && sg.w > 0 && EX(it.id).t === 'kg') { const w = r25(sg.w * 0.9); return Object.assign({}, sg, { w: w > 0 ? w : sg.w, up: false }); } return sg; }; // lekko: ok. 10% mniej, nadal z pamięci ostatnich wyników
 function rowsOf(it) {
   const plan = setPlan(it, RUN.ph), L = runLog(false), arr = L && L.ex[it.id] || [];
   const rows = plan.slice();
@@ -1859,8 +2161,8 @@ function goPage(i, instant) {
 function hintHtml(it) {
   const e = EX(it.id), r = parseRx(it.o[2]);
   if (it.blk !== 'main' || e.t === 'cardio') return e.lord && it.blk !== 'main' ? '' : '';
-  const sg = suggest(it.id, it.o[2], runKey());
-  if (!sg.last) return `<div class="hint">${icon('info')}<span>${e.t === 'kg' ? `Pierwszy raz: dobierz ciężar, z którym zrobisz <b>${r.time ? r.sec + ' s' : r.hi + ' powt.'}</b> z zapasem ${RUN.ph.rir || '2–3'} powt.` : e.t === 'as' ? 'Dobierz wsparcie tak, żeby zrobić górny zakres powtórzeń z zapasem.' : `Cel: ${esc(rxLabel(it.o[2], e))} w każdej serii, z pełną kontrolą.`}</span></div>`;
+  const sg = foSug(it, suggest(it.id, it.o[2], runKey()));
+  if (!sg.last) return `<div class="hint">${icon('info')}<span>${e.t === 'kg' ? `Pierwszy raz: dobierz ciężar, z którym zrobisz <b>${r.time ? r.sec + ' s' : r.hi + ' powt.'}</b> z zapasem ${foRir(it) || RUN.ph.rir || '2–3'} powt.` : e.t === 'as' ? 'Dobierz wsparcie tak, żeby zrobić górny zakres powtórzeń z zapasem.' : `Cel: ${esc(rxLabel(it.o[2], e))} w każdej serii, z pełną kontrolą.`}</span></div>`;
   const last = sg.last.sets.map((x) => setStr(x, e)).join(', ');
   let tip = '';
   if (sg.back) tip = ` Po ${sg.back} dniach przerwy zacznij lżej: <b>${fmt(sg.w)} kg</b>.`;
@@ -1880,7 +2182,7 @@ function renderPage(i) {
   rxs.push(e.t === 'cardio' ? `<span><b>${Math.round(r.sec / 60)} min</b> spokojnie</span>` : `<span><b>${it.o[1]} ×</b> ${esc(rxLabel(it.o[2], e))}</span>`);
   if (it.rest && !(it.ss && it.ssi < it.ssn - 1)) rxs.push(`<span>przerwa <b>${restLabel(it.rest)}</b></span>`);
   if (it.ss && it.ssi < it.ssn - 1) rxs.push('<span>bez przerwy do następnego</span>');
-  if (it.blk === 'main' && RUN.ph.rir) rxs.push(`<span>zapas <b>${RUN.ph.rir}</b></span>`);
+  if (it.blk === 'main' && RUN.ph.rir) rxs.push(`<span>zapas <b>${foRir(it) || RUN.ph.rir}</b></span>`);
   h += `<div class="rx">${rxs.join('')}${it.blk === 'main' && hasBar(it.id) ? `<button type="button" class="press" data-r="plates" data-i="${i}">${icon('gym')}Talerze</button>` : ''}</div>`;
   h += hintHtml(it);
   h += `<div class="tslot"></div>`;
@@ -1896,7 +2198,7 @@ function setsHtml(i) {
     return `<div class="timer" data-i="${i}"><div class="tr2"><svg viewBox="0 0 184 184"><circle class="bgc" cx="92" cy="92" r="82"/><circle class="fgc" cx="92" cy="92" r="82" stroke-dasharray="515.2" stroke-dashoffset="${done ? 0 : 515.2}"/></svg><div class="tv"><b class="num">${done ? '✓' : mmss(r.sec)}</b><small>${done ? 'zrobione' : 'tempo rozmowy'}</small></div></div>` +
       `<div class="tc">${done ? `<button type="button" class="btn sec2" data-r="undo" data-i="${i}" data-j="0">Cofnij</button>` : `<button type="button" class="btn pri" data-r="tstart" data-i="${i}" data-j="0">${icon('play')}Start ${Math.round(r.sec / 60)} min</button><button type="button" class="btn sec2" data-r="ck" data-i="${i}" data-j="0" style="flex:0 0 auto;width:auto;padding:0 16px">${icon('check')}</button>`}</div></div>`;
   }
-  const sg = it.blk === 'main' ? suggest(it.id, it.o[2], runKey()) : { w: 0, reps: r.time ? r.sec : r.lo };
+  const sg = it.blk === 'main' ? foSug(it, suggest(it.id, it.o[2], runKey())) : { w: 0, reps: r.time ? r.sec : r.lo };
   const hasW = e.t === 'kg' || e.t === 'as';
   const c3 = !hasW;
   let h = `<div class="sets${c3 ? ' c3' : ''}" data-i="${i}"><div class="hd"><span>Seria</span>${hasW ? `<span>${e.t === 'as' ? 'Wsparcie kg' : 'kg'}</span>` : ''}<span>${r.time ? 'Czas' + (e.sd ? ' / str.' : '') : 'Powt.' + (e.sd ? ' / str.' : '')}</span><span>✓</span></div>`;
@@ -2129,7 +2431,7 @@ async function finishRun() {
   const left = RUN.items.reduce((a, it) => a + Math.max(0, nextTodo(RUN.items.indexOf(it)) >= 0 ? 1 : 0), 0);
   if (left) { const ok = await confirmDlg('Zakończyć trening?', `${left} ${pl(left, 'ćwiczenie ma', 'ćwiczenia mają', 'ćwiczeń ma')} niezrobione serie. Zapiszę to, co zrobione.`, 'Zakończ'); if (!ok) return; }
   L.fin = Date.now();
-  if (!L.st) L.st = RUN.t0;
+  if (!L.st) L.st = RUN.t0; focusLog(RUN.sid, RUN.ds);
   save();
   const k = runKey();
   endRun();
@@ -2152,6 +2454,7 @@ function showSummary(k, fresh) {
   else h += `<div class="tiles" style="margin-top:16px"><div class="tile"><span>Czas</span><b class="num">${durMin(L)}<small>min</small></b></div><div class="tile"><span>Serie robocze</span><b class="num">${setsDone(L)}</b></div>` +
     `<div class="tile"><span>Objętość</span><b class="num">${fmt(volOf(L), 0)}<small>kg</small></b></div><div class="tile"><span>Rekordy</span><b class="num">${prs.length}</b></div></div>`;
   if (prs.length) h += `<div class="prl">${prs.map(([id, x]) => `<div>${icon('trophy')}<span style="flex:1">${esc(EX(id).n)}</span><b class="num">${esc(setStr(x, EX(id)))}</b></div>`).join('')}</div>`;
+  h += focusAsk(k);
   if (!bare) h += `<h3 class="sec">Ćwiczenia</h3><div class="hist">` + Object.keys(L.ex).filter((id) => EX(id) && L.ex[id].some((x) => x && x.k)).map((id) => `<div class="h"><span>${esc(EX(id).n)}</span><b>${L.ex[id].filter((x) => x && x.k && !x.u).map((x) => setStr(x, EX(id))).join(', ') || 'rozgrzewka'}</b></div>`).join('') + '</div>';
   if (!bare) h += `<button type="button" class="btn sec2" data-act="sharelog" data-k="${esc(k)}" style="margin-top:16px">${icon('ext')}Udostępnij jako obraz</button>`;
   if (!fresh) h += `<button type="button" class="btn dang" data-act="dellog" data-k="${esc(k)}" style="margin-top:20px">${icon('trash')}Usuń ten trening z historii</button>`;
@@ -2464,10 +2767,13 @@ function avatarCardHtml() {
 function planCardHtml() {
   const a = S.plan && S.plan.ans, n = Object.values(S.tpl).filter(isTrain).length; let h = '<div class="list">';
   if (!a) h += `<div class="row"><span class="badge xs" style="--c:var(--ok)">${icon('check')}</span><span class="dt"><b>Stały plan: A, B, C, D i brzuch</b><small>${n} ${pl(n, 'trening', 'treningi', 'treningów')} w tygodniu. Zablokowany: aktualizacje i awatar nie zmieniają ćwiczeń</small></span></div>`;
+  else if (S.plan.lib && libOf(S.plan.lib)) { const L = libOf(S.plan.lib); h += `<button type="button" class="row press" data-act="lib" data-id="${L.id}"><span class="badge xs" style="--c:var(--acc)">${icon('target')}</span><span class="dt"><b>${esc(L.n)} · ${n} ${pl(n, 'trening', 'treningi', 'treningów')} w tygodniu</b><small>Gotowy plan według metody: ${esc(L.by)}</small></span>${icon('chev', 'chev')}</button>`; }
   else h += `<button type="button" class="row press" data-act="planwhy"><span class="badge xs" style="--c:var(--acc)">${icon('target')}</span><span class="dt"><b>${GOALN[a.goal]} · ${n} ${pl(n, 'trening', 'treningi', 'treningów')} w tygodniu</b><small>${{ gym: 'Siłownia', home: 'Dom', both: 'Siłownia i dom' }[a.place]}, do ${a.min} min, doświadczenie ${LVLN[a.lvl]}. Zobacz, dlaczego tak</small></span>${icon('chev', 'chev')}</button>`;
+  if (S.planBase) h += `<button type="button" class="row press" data-act="libback"><span class="dt"><b>Wróć do mojego planu</b><small>${S.planBase.plan ? 'Plan z wywiadu' : 'Stały plan A, B, C, D'}, zapisany bez zmian</small></span>${icon('chev', 'chev')}</button>`;
+  h += `<button type="button" class="row press" data-act="libopen"><span class="dt"><b>Gotowe plany</b><small>${LIBP.length} planów według znanych metod</small></span>${icon('chev', 'chev')}</button>`;
   h += `<button type="button" class="row press" data-act="redo"><span class="dt"><b>${a ? 'Powtórz wywiad' : 'Ułóż inny plan z wywiadu'}</b><small>${a ? 'Zmieniły się cele, zdrowie albo sprzęt' : 'Opcjonalnie. Stały plan zostanie w zapasie'}</small></span>${icon('chev', 'chev')}</button>`;
   if (a) h += `<button type="button" class="row press" data-act="strict"><span class="dt"><b>Użyj stałego planu A, B, C, D</b><small>Gotowy układ bez wywiadu</small></span>${icon('chev', 'chev')}</button>`;
-  if (S.planPrev && (S.planPrev.plan || a)) h += `<button type="button" class="row press" data-act="planback"><span class="dt"><b>Przywróć poprzedni plan</b><small>${S.planPrev.plan ? GOALN[S.planPrev.plan.ans.goal] + ', ' + dshort(S.planPrev.plan.made) : 'Stały plan A, B, C, D'}</small></span>${icon('chev', 'chev')}</button>`;
+  if (S.planPrev && (S.planPrev.plan || a)) h += `<button type="button" class="row press" data-act="planback"><span class="dt"><b>Przywróć poprzedni plan</b><small>${S.planPrev.plan ? (S.planPrev.plan.lib && libOf(S.planPrev.plan.lib) ? 'Gotowy: ' + libOf(S.planPrev.plan.lib).n : GOALN[S.planPrev.plan.ans.goal]) + ', ' + dshort(S.planPrev.plan.made) : 'Stały plan A, B, C, D'}</small></span>${icon('chev', 'chev')}</button>`;
   const K = [...homeKit()]; return h + `<button type="button" class="row press" data-act="kit"><span class="dt"><b>Sprzęt w domu</b><small>${K.length ? K.map((k) => KITN[k]).join(', ') : 'Bez sprzętu, ćwiczenia z ciężarem ciała'}</small></span>${icon('chev', 'chev')}</button></div>`;
 }
 RENDER.prof = function () {
@@ -2721,7 +3027,7 @@ async function wizDone() {
 function usePlan(p, hold) { // stary plan zostaje w schowku, historia bez zmian
   if (RUN) endRun(); S.planPrev = { plan: S.plan || null, tpl: S.tpl }; if (!S.plan) S.tpl0 = S.tpl; S.plan = p; S.tpl = Object.assign({}, p.tpl);
   if (hold) { S.prof.hold = 1; for (const d in S.tpl) if (p.ses[S.tpl[d]]) S.tpl[d] = 'mob'; } else delete S.prof.hold;
-  for (const d in S.ovr) if (d >= TODAY) delete S.ovr[d]; delete S.undo; delete S.xd; S.avoid = {}; const had = Object.keys(S.logs).length; S.start = had ? S.start : thisMonday(); if (!had) S.inst = TODAY; delete S.prof.lock; for (const k in S.swap) if (/\|g[A-F]h?_/.test(k)) delete S.swap[k]; applyPlan(); if (typeof planSeg !== 'undefined') gB = null;
+  for (const d in S.ovr) if (d >= TODAY) delete S.ovr[d]; delete S.undo; delete S.xd; S.avoid = {}; delete S.fbal; for (const d in S.focus || {}) if (d >= TODAY && !S.focus[d].own) delete S.focus[d]; const had = Object.keys(S.logs).length; S.start = had ? S.start : thisMonday(); if (!had) S.inst = TODAY; delete S.prof.lock; for (const k in S.swap) if (/\|g[A-F]h?_/.test(k)) delete S.swap[k]; applyPlan(); if (typeof planSeg !== 'undefined') gB = null;
 }
 async function strictPlan(ask) { // stały plan A, B, C, D i brzuch w domu, dokładnie jak w poprzednich wersjach
   if (ask && !(await confirmDlg('Wrócić do stałego planu?', 'Wróci plan A, B, C, D z brzuchem w domu. Historia zostaje, a plan z wywiadu możesz przywrócić.', 'Wróć'))) return false;
@@ -3115,6 +3421,16 @@ async function onAct(b, e) {
     case 'redo': if (RUN) { toast('Najpierw zakończ trwający trening', 'warn'); break; } if (!S.plan && !(await confirmDlg('Ułożyć nowy plan?', 'Twój stały plan nie zmieni się, dopóki nie zaakceptujesz nowego na końcu wywiadu. Potem też możesz do niego wrócić.', 'Zacznij wywiad'))) break; openWizard({ redo: 1 }); break;
     case 'strict': if (RUN) { toast('Najpierw zakończ trwający trening', 'warn'); break; } if (await strictPlan(true)) { refreshAll(); toast('Stały plan przywrócony'); } break;
     case 'planback': planBack(); break;
+    case 'focus': focusSheet(d.sid, d.ds || TODAY); break;
+    case 'focfb': { const L = S.logs[d.k]; if (L && L.fo) { L.fo.fb = +d.v; save(); haptic(); const x = b.closest('.focr'); if (x) x.outerHTML = focusAsk(d.k); } break; }
+    case 'abs': absSheet(d.id); break;
+    case 'absgo': case 'absday': absUse(d.id, a); break;
+    case 'lib': libSheet(d.id); break;
+    case 'libf': LF = d.k; { const f = $('.lib-f'), x = f ? f.scrollLeft : 0; RENDER.plan(); const g = $('.lib-f'); if (g) g.scrollLeft = x; } haptic(); break;
+    case 'libday': { const v = +d.d, i = LS.days.indexOf(v); if (i >= 0) LS.days.splice(i, 1); else LS.days.push(v); libDays(); haptic(); break; }
+    case 'libuse': libUse(); break;
+    case 'libback': baseBack(); break;
+    case 'libopen': closeAll(); planSeg = 'lib'; showTab('plan'); break;
     case 'unhold': unhold(); break;
     case 'place': { const L = S.logs[logKey(d.sid, d.ds)]; if (placeOf(d.sid, d.ds) === d.v) break; if (L && setsDone(L) || RUN && RUN.sid === d.sid && RUN.ds === d.ds) { toast('Trening już trwa, miejsca nie da się zmienić', 'warn'); break; } setPlace(d.sid, d.ds, d.v); haptic(); refreshAll(); refreshPreview(); break; }
     case 'acc': closeAll(); openAuth(d.m, { x: 1 }); break;
