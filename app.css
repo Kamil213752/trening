@@ -632,3 +632,9 @@ html.auon,html.auon body{overflow:hidden}
 .focq{display:flex;align-items:center;gap:14px;width:100%;padding:14px 2px;margin-top:8px;text-align:left;color:var(--tx)}.focq span{flex:1}.focq b{display:block;font-size:15.5px;font-weight:650}.focq small{display:block;font-size:13px;line-height:1.4;color:var(--t2);margin-top:2px}.focq i{flex:none;width:50px;height:30px;border-radius:15px;background:var(--s4);position:relative;transition:background .2s}.focq i::after{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .2s}.focq i.on{background:var(--ok)}.focq i.on::after{transform:translateX(20px)}
 .focr{margin-top:20px}.focr>b{display:block;font-size:17px;font-weight:700;margin-bottom:10px}
 .lib-n{column-gap:20px}.lib-n dd:not(.t){white-space:nowrap}
+
+/* ---------- trener ---------- */
+.coach{margin-top:12px;padding:16px;border-radius:20px;background:var(--s2)}.coach h3{margin:0;font-size:17px;font-weight:700;letter-spacing:-.2px}.coach p{margin:6px 0 14px;font-size:14.5px;line-height:1.45;color:var(--t2)}.coach .twob>:only-child{grid-column:1/-1}
+.rirq{display:flex;align-items:center;gap:6px;padding:2px 0 10px}.rirq span{flex:1;min-width:0;font-size:13px;line-height:1.25;color:var(--t2)}.rirq button{flex:none;width:44px;height:44px;border-radius:12px;background:var(--s3);color:var(--tx);font:650 16px var(--round)}.rirq button:active{background:var(--c);color:#fff}
+.set .sn .re{color:var(--t2);white-space:nowrap}
+.fixq{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0 10px;padding:12px;border-radius:14px;background:var(--s3)}.fixq p{grid-column:1/-1;margin:0 0 4px;font-size:14px;line-height:1.4;color:var(--t2)}.fixq b{color:var(--tx)}.fixq button{height:44px;border-radius:11px;background:var(--s4);color:var(--tx);font-size:15px;font-weight:650}.fixq .on{background:var(--tx);color:var(--bg)}
